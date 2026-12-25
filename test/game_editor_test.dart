@@ -220,6 +220,7 @@ void main() {
       child: GameEditor(onChanged: (value) => moves = value),
     ))));
     await tester.tap(find.bySemanticsLabel('e2, peón blanco'));
+    await tester.pump();
     await tester.tap(find.bySemanticsLabel('e4, vacía, destino legal'));
     await tester.pumpAndSettle();
     expect(moves, contains('e4'));
@@ -233,6 +234,7 @@ void main() {
     await tester.tap(find.byTooltip('Deshacer'));
     await tester.pumpAndSettle();
     await tester.tap(find.bySemanticsLabel('d2, peón blanco'));
+    await tester.pump();
     await tester.tap(find.bySemanticsLabel('d4, vacía, destino legal'));
     await tester.pumpAndSettle();
     expect(moves, contains('d4'));

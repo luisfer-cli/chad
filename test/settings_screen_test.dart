@@ -24,8 +24,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(settings.themeMode, ThemeMode.light);
     expect(tester.widget<MaterialApp>(find.byType(MaterialApp)).themeMode, ThemeMode.light);
-    await tester.ensureVisible(find.text('Variantes'));
-    await tester.tap(find.text('Variantes'));
+    final variations = find.ancestor(of: find.text('Variantes'),
+      matching: find.byType(DropdownButtonFormField<int>));
+    await tester.ensureVisible(variations);
+    await tester.tap(variations);
     await tester.pumpAndSettle();
     await tester.tap(find.text('3').last);
     await tester.pumpAndSettle();
