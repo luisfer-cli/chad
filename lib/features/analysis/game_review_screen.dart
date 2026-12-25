@@ -21,11 +21,16 @@ class _GameReviewScreenState extends State<GameReviewScreen> {
   late final List<String> _sans;
   int _ply = 0;
   bool _flipped = false;
-  String _note = '';
+  final _noteController = TextEditingController();
+
+  String get _noteKey => 'game_note_${widget.game.event}_${widget.game.white}_${widget.game.black}';
 
   @override
   void initState() {
     super.initState();
+    SharedPreferences.getInstance().then((prefs) {
+      if (mounted) _noteController.text = prefs.getString(_noteKey) ?? '';
+    });
     final parsed = chess.PgnGame.parsePgn(widget.game.raw);
     var position = chess.PgnGame.startingPosition(parsed.headers);
     _positions = [position];
@@ -37,6 +42,19 @@ class _GameReviewScreenState extends State<GameReviewScreen> {
       _sans.add(node.san);
       _positions.add(position);
     }
+  }
+
+  @override
+  void dispose() {
+    _noteController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _saveNote() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_noteKey, _noteController.text);
+    if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Anotación guardada localmente.')));
   }
 
   @override
@@ -74,11 +92,14 @@ class _GameReviewScreenState extends State<GameReviewScreen> {
         ]),
         const SizedBox(height: 12),
         TextField(
+          controller: _noteController,
           minLines: 2, maxLines: 4,
           decoration: const InputDecoration(labelText: 'Anotación de esta revisión',
               border: OutlineInputBorder()),
-          onChanged: (value) => _note = value,
         ),
+        Align(alignment: Alignment.centerRight,
+          child: TextButton.icon(onPressed: _saveNote,
+            icon: const Icon(Icons.save_outlined), label: const Text('Guardar anotación'))),
         const SizedBox(height: 10),
         FilledButton.icon(
           onPressed: () => Navigator.of(context).push(MaterialPageRoute(

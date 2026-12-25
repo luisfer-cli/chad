@@ -11,7 +11,7 @@ class PgnGame {
   String get event => tags['Event'] ?? 'Partida';
 
   static List<PgnGame> parseAll(String source) {
-    final starts = RegExp(r'(?m)^\[Event\s+"').allMatches(source).toList();
+    final starts = RegExp(r'^\[Event\s+"', multiLine: true).allMatches(source).toList();
     if (starts.isEmpty && source.trim().isEmpty) return const [];
     final chunks = <String>[];
     if (starts.isEmpty) {
