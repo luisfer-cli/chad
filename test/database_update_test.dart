@@ -11,7 +11,7 @@ void main() {
     const pgn = '[Event "Evento"]\n[Site "Madrid"]\n[Round "3"]\n'
         '[White "A"]\n[Black "B"]\n[Result "*"]\n[ECO "C20"]\n\n1. e4 *';
     final file = File('${directory.path}/test.pgn');
-    await file.writeAsString('$pgn\n\n$pgn');
+    await file.writeAsString('; cabecera conservada\n$pgn\n\n$pgn');
     final database = PgnDatabase(name: 'test', path: file.path,
         games: PgnGame.parseAll(await file.readAsString()));
     final updated = await DatabaseStore().updateGame(database, database.games.first,
@@ -23,7 +23,21 @@ void main() {
     expect(updated.games.first.tags['Site'], 'Madrid');
     expect(updated.games.first.tags['Round'], '3');
     expect(updated.games.first.tags['ECO'], 'C20');
+    expect(await file.readAsString(), startsWith('; cabecera conservada\n'));
     final removed = await DatabaseStore().removeGame(updated, updated.games.last);
     expect(removed.games.single.white, 'Nuevo');
+  });
+
+  test('rechaza cambios si la base se modificó desde otra pantalla', () async {
+    final directory = await Directory.systemTemp.createTemp('chad_stale_');
+    addTearDown(() => directory.delete(recursive: true));
+    const original = '[Event "Una"]\n[White "A"]\n[Black "B"]\n\n1. e4 *';
+    final file = File('${directory.path}/test.pgn');
+    await file.writeAsString(original);
+    final database = PgnDatabase(name: 'test', path: file.path, games: PgnGame.parseAll(original));
+    const external = '[Event "Otra"]\n[White "C"]\n[Black "D"]\n\n1. d4 *';
+    await file.writeAsString(external);
+    await expectLater(DatabaseStore().removeGame(database, database.games.first), throwsStateError);
+    expect(await file.readAsString(), external);
   });
 }

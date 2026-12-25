@@ -1,12 +1,14 @@
 import 'package:dartchess/dartchess.dart' as chess;
 import 'package:flutter/material.dart';
 
-import '../analysis/game_review_screen.dart';
-import 'chess_board.dart';
+import '../../models/pgn_database.dart';
 import '../../services/database_store.dart';
+import '../analysis/game_review_screen.dart';
+import 'game_editor.dart';
 
 class FreeBoardScreen extends StatefulWidget {
-  const FreeBoardScreen({super.key});
+  const FreeBoardScreen({this.onSaved, super.key});
+  final ValueChanged<PgnDatabase>? onSaved;
 
   @override
   State<FreeBoardScreen> createState() => _FreeBoardScreenState();
@@ -14,99 +16,92 @@ class FreeBoardScreen extends StatefulWidget {
 
 class _FreeBoardScreenState extends State<FreeBoardScreen> {
   chess.Position _position = chess.Chess.initial;
-  int? _selected;
-  bool _flipped = false;
-  final _history = <String>[];
-  final _positions = <chess.Position>[chess.Chess.initial];
-  int _ply = 0;
+  String _moves = '';
+  int _editorVersion = 0;
+  bool _dirty = false;
+  bool _saving = false;
+
+  Future<void> _newBoard() async {
+    if (_dirty) {
+      final discard = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
+        title: const Text('¿Descartar el análisis?'),
+        content: const Text('Hay jugadas o marcas que aún no has guardado.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Seguir editando')),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Descartar')),
+        ],
+      ));
+      if (discard != true || !mounted) return;
+    }
+    setState(() { _editorVersion++; _position = chess.Chess.initial; _moves = ''; _dirty = false; });
+  }
 
   Future<void> _saveGame() async {
-    final controller = TextEditingController(text: 'Partida libre');
-    final name = await showDialog<String>(context: context, builder: (context) => AlertDialog(
-      title: const Text('Guardar partida'),
-      content: TextField(controller: controller, decoration: const InputDecoration(labelText: 'Nombre de la base')),
-      actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancelar')),
-        FilledButton(onPressed: () => Navigator.pop(context, controller.text), child: const Text('Guardar'))],
-    ));
-    controller.dispose();
-    if (name == null || name.trim().isEmpty || !mounted) return;
+    setState(() => _saving = true);
     try {
       final store = DatabaseStore();
-      final database = await store.createDatabase(name.trim());
+      final recent = await store.recent();
+      if (!mounted) return;
+      final choice = await showDialog<String>(context: context, builder: (context) => SimpleDialog(
+        title: const Text('Guardar en una base'),
+        children: [
+          for (final database in recent) SimpleDialogOption(
+            onPressed: () => Navigator.pop(context, database.path),
+            child: Text('${database.name} · ${database.games.length} partidas')),
+          SimpleDialogOption(onPressed: () => Navigator.pop(context, ''),
+            child: const Text('Crear una base nueva')),
+        ],
+      ));
+      if (!mounted || choice == null) return;
+      PgnDatabase database;
+      if (choice.isEmpty) {
+        final controller = TextEditingController(text: 'Partida libre');
+        final name = await showDialog<String>(context: context, builder: (context) => AlertDialog(
+          title: const Text('Nueva base PGN'),
+          content: TextField(controller: controller, decoration: const InputDecoration(labelText: 'Nombre de la base')),
+          actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancelar')),
+            FilledButton(onPressed: () => Navigator.pop(context, controller.text), child: const Text('Crear'))],
+        ));
+        controller.dispose();
+        if (!mounted || name == null || name.trim().isEmpty) return;
+        database = await store.createDatabase(name.trim());
+      } else {
+        database = recent.firstWhere((item) => item.path == choice);
+      }
       final today = DateTime.now().toIso8601String().substring(0, 10).replaceAll('-', '.');
-      await store.addGame(database, white: 'Blancas', black: 'Negras',
-        event: 'Tablero libre', date: today, result: '*',
-        moves: _history.asMap().entries.map((entry) =>
-          '${entry.key ~/ 2 + 1}${entry.key.isEven ? '.' : '...'} ${entry.value}').join(' '));
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Partida guardada en ${database.name}.')));
-    } catch (error) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('No se pudo guardar: $error')));
+      final savedMoves = _moves;
+      final updated = await store.addGame(database, white: 'Blancas', black: 'Negras',
+        event: 'Tablero libre', date: today, result: '*', moves: savedMoves);
+      widget.onSaved?.call(updated);
+      if (mounted) {
+        if (_moves == savedMoves) setState(() => _dirty = false);
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Partida guardada en ${updated.name}.')));
+      }
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('No se pudo guardar la partida. Comprueba la base e inténtalo de nuevo.')));
+    } finally {
+      if (mounted) setState(() => _saving = false);
     }
   }
 
-  void _tap(int index) {
-    setState(() {
-      if (_selected == null) {
-        final piece = _position.board.pieceAt(chess.Square(index));
-        if (piece?.color == _position.turn) _selected = index;
-        return;
-      }
-      final move = chess.NormalMove(from: chess.Square(_selected!), to: chess.Square(index));
-      if (_position.isLegal(move)) {
-        final (next, san) = _position.makeSan(move);
-        if (_ply < _history.length) {
-          _history.removeRange(_ply, _history.length);
-          _positions.removeRange(_ply + 1, _positions.length);
-        }
-        _history.add(san);
-        _positions.add(next);
-        _ply++;
-        _position = next;
-        _selected = null;
-      } else {
-        final piece = _position.board.pieceAt(chess.Square(index));
-        _selected = piece?.color == _position.turn ? index : null;
-      }
-    });
-  }
-
   @override
-  Widget build(BuildContext context) => ListView(padding: const EdgeInsets.all(12), children: [
-        ListTile(
-          title: const Text('Espacio de análisis'),
-          subtitle: Text('${_position.turn == chess.Side.white ? 'Juegan blancas' : 'Juegan negras'} · $_ply / ${_history.length} medias jugadas'),
-          trailing: IconButton(tooltip: 'Girar', onPressed: () => setState(() => _flipped = !_flipped),
-              icon: const Icon(Icons.rotate_90_degrees_ccw)),
-        ),
-        ChessBoard(position: _position, flipped: _flipped, selected: _selected, onSquare: _tap),
-        const SizedBox(height: 8),
-        Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-          IconButton(tooltip: 'Posición inicial', onPressed: _ply == 0 ? null : () => setState(() { _ply = 0; _position = _positions[_ply]; _selected = null; }), icon: const Icon(Icons.first_page)),
-          IconButton(tooltip: 'Jugada anterior', onPressed: _ply == 0 ? null : () => setState(() { _ply--; _position = _positions[_ply]; _selected = null; }), icon: const Icon(Icons.chevron_left)),
-          Text('$_ply / ${_history.length}'),
-          IconButton(tooltip: 'Jugada siguiente', onPressed: _ply == _history.length ? null : () => setState(() { _ply++; _position = _positions[_ply]; _selected = null; }), icon: const Icon(Icons.chevron_right)),
-          IconButton(tooltip: 'Última jugada', onPressed: _ply == _history.length ? null : () => setState(() { _ply = _history.length; _position = _positions[_ply]; _selected = null; }), icon: const Icon(Icons.last_page)),
-        ]),
-        Wrap(alignment: WrapAlignment.center, spacing: 8, children: [
-          OutlinedButton.icon(onPressed: () => setState(() {
-            _position = chess.Chess.initial; _selected = null; _history.clear();
-            _positions..clear()..add(chess.Chess.initial); _ply = 0;
-          }), icon: const Icon(Icons.restart_alt), label: const Text('Nueva posición')),
-          OutlinedButton.icon(onPressed: _history.isEmpty ? null : _saveGame,
-            icon: const Icon(Icons.save_outlined), label: const Text('Guardar partida')),
-
-        ]),
-        const SizedBox(height: 16),
-        StockfishPanel(key: ValueKey(_position.fen), position: _position),
-        if (_history.isNotEmpty) Padding(
-          padding: const EdgeInsets.all(12),
-          child: Wrap(spacing: 4, children: [
-            for (final entry in _history.asMap().entries)
-              ActionChip(label: Text('${entry.key ~/ 2 + 1}${entry.key.isEven ? '.' : '...'} ${entry.value}'),
-                onPressed: () => setState(() { _ply = entry.key + 1; _position = _positions[_ply]; _selected = null; })),
-          ]),
-        ),
-      ]);
+  Widget build(BuildContext context) => ListView(padding: const EdgeInsets.all(16), children: [
+    Text('Espacio de análisis', style: Theme.of(context).textTheme.headlineSmall),
+    const Text('Explora jugadas, variantes y marcas en el tablero.'),
+    const SizedBox(height: 12),
+    Card(child: Padding(padding: const EdgeInsets.all(16), child: GameEditor(
+      key: ValueKey(_editorVersion),
+      onChanged: (moves) => setState(() { _moves = moves; _dirty = true; }),
+      onPositionChanged: (position) => setState(() => _position = position),
+    ))),
+    Wrap(spacing: 8, children: [
+      OutlinedButton.icon(onPressed: _saving ? null : _newBoard,
+        icon: const Icon(Icons.restart_alt), label: const Text('Nueva posición')),
+      FilledButton.icon(onPressed: _moves.isEmpty || _saving ? null : _saveGame,
+        icon: const Icon(Icons.save_outlined), label: Text(_saving ? 'Guardando…' : 'Guardar partida')),
+    ]),
+    const SizedBox(height: 16),
+    StockfishPanel(key: ValueKey(_position.fen), position: _position),
+  ]);
 }

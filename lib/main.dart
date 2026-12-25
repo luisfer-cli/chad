@@ -115,13 +115,15 @@ class _ChadHomePageState extends State<ChadHomePage> {
           ),
         ],
       ),
-      body: _section == 1
-          ? const FreeBoardScreen()
-          : _section == 2
-              ? const SettingsScreen()
-              : hasDatabase
-                  ? _databaseWorkspace()
-                  : _libraryHome(),
+      body: IndexedStack(index: _section, children: [
+        hasDatabase ? _databaseWorkspace() : _libraryHome(),
+        FreeBoardScreen(onSaved: (database) {
+          final index = _tabs.indexWhere((tab) => tab.path == database.path);
+          if (index >= 0) setState(() => _tabs[index] = database);
+          _refreshRecent();
+        }),
+        const SettingsScreen(),
+      ]),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _section,
         onDestinationSelected: (index) => setState(() => _section = index),
