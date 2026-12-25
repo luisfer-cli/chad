@@ -26,6 +26,11 @@ void main() {
     expect(await file.readAsString(), startsWith('; cabecera conservada\n'));
     final removed = await DatabaseStore().removeGame(updated, updated.games.last);
     expect(removed.games.single.white, 'Nuevo');
+    final backups = await DatabaseStore().backups(removed);
+    expect(backups, hasLength(2));
+    final restored = await DatabaseStore().restoreBackup(removed, backups.first);
+    expect(restored.games, hasLength(2));
+    expect((await DatabaseStore().backups(restored)).length, 3);
   });
 
   test('rechaza cambios si la base se modificó desde otra pantalla', () async {

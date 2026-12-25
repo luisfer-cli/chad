@@ -7,7 +7,10 @@ import 'package:stockfish_chess_engine/stockfish_chess_engine.dart';
 import 'package:stockfish_chess_engine/stockfish_chess_engine_state.dart';
 
 import '../../models/pgn_database.dart';
+import '../../services/repertoire_store.dart';
 import '../board/game_editor.dart';
+import 'practice_screen.dart';
+import 'full_game_analysis_screen.dart';
 
 class GameReviewScreen extends StatefulWidget {
   const GameReviewScreen({required this.game, super.key});
@@ -39,6 +42,16 @@ class _GameReviewScreenState extends State<GameReviewScreen> {
   @override
   void dispose() { _noteController.dispose(); super.dispose(); }
 
+  Future<void> _addRepertoire(String side) async {
+    try {
+      final added = await RepertoireStore().add(widget.game.raw, side);
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(added
+        ? 'Partida añadida al repertorio.' : 'La partida ya está en ese repertorio.')));
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('No se pudo guardar el repertorio.')));
+    }
+  }
+
   Future<void> _saveNote() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_noteKey, _noteController.text);
@@ -57,6 +70,20 @@ class _GameReviewScreenState extends State<GameReviewScreen> {
         initialPgn: widget.game.raw, readOnly: true, onChanged: (_) {},
         onPositionChanged: (position) => setState(() => _position = position),
       ))),
+      const SizedBox(height: 16),
+      Wrap(spacing: 8, children: [
+        OutlinedButton.icon(onPressed: () => Navigator.of(context).push(MaterialPageRoute(
+          builder: (_) => PracticeScreen(game: widget.game))),
+          icon: const Icon(Icons.school_outlined), label: const Text('Practicar línea principal')),
+        OutlinedButton.icon(onPressed: () => Navigator.of(context).push(MaterialPageRoute(
+          builder: (_) => FullGameAnalysisScreen(game: widget.game))),
+          icon: const Icon(Icons.analytics_outlined), label: const Text('Analizar partida completa')),
+        PopupMenuButton<String>(tooltip: 'Añadir al repertorio', onSelected: _addRepertoire,
+          itemBuilder: (_) => const [
+            PopupMenuItem(value: 'white', child: Text('Repertorio de blancas')),
+            PopupMenuItem(value: 'black', child: Text('Repertorio de negras')),
+          ], child: const Padding(padding: EdgeInsets.all(12), child: Text('Añadir al repertorio'))),
+      ]),
       const SizedBox(height: 16),
       if (_position != null) StockfishPanel(key: ValueKey(_position!.fen), position: _position!),
       const SizedBox(height: 16),

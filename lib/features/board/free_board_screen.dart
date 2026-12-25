@@ -7,8 +7,9 @@ import '../analysis/game_review_screen.dart';
 import 'game_editor.dart';
 
 class FreeBoardScreen extends StatefulWidget {
-  const FreeBoardScreen({this.onSaved, super.key});
+  const FreeBoardScreen({this.onSaved, this.onSearchPosition, super.key});
   final ValueChanged<PgnDatabase>? onSaved;
+  final ValueChanged<String>? onSearchPosition;
 
   @override
   State<FreeBoardScreen> createState() => _FreeBoardScreenState();
@@ -100,6 +101,9 @@ class _FreeBoardScreenState extends State<FreeBoardScreen> {
         icon: const Icon(Icons.restart_alt), label: const Text('Nueva posición')),
       FilledButton.icon(onPressed: _moves.isEmpty || _saving ? null : _saveGame,
         icon: const Icon(Icons.save_outlined), label: Text(_saving ? 'Guardando…' : 'Guardar partida')),
+      if (widget.onSearchPosition != null) OutlinedButton.icon(
+        onPressed: () => widget.onSearchPosition!(_position.fen),
+        icon: const Icon(Icons.search), label: const Text('Buscar posición en biblioteca')),
     ]),
     const SizedBox(height: 16),
     StockfishPanel(key: ValueKey(_position.fen), position: _position),

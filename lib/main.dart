@@ -1,12 +1,15 @@
 // ignore: deprecated_member_use
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import 'features/analysis/game_review_screen.dart';
+import 'features/analysis/repertoire_screen.dart';
 import 'features/board/free_board_screen.dart';
 import 'features/library/create_game_screen.dart';
 import 'features/settings/settings_screen.dart';
 import 'models/pgn_database.dart';
 import 'services/database_store.dart';
+import 'services/position_search.dart';
 
 void main() => runApp(const ChadApp());
 
@@ -41,8 +44,10 @@ class _ChadHomePageState extends State<ChadHomePage> {
   List<PgnDatabase> _recent = const [];
   int _selectedTab = 0;
   int _section = 0;
+  int _repertoireRefresh = 0;
   bool _loading = true;
   String? _error;
+  String? _positionFilter;
 
   @override
   void initState() {
@@ -119,20 +124,28 @@ class _ChadHomePageState extends State<ChadHomePage> {
       ),
       body: IndexedStack(index: _section, children: [
         hasDatabase ? _databaseWorkspace() : _libraryHome(),
-        FreeBoardScreen(onSaved: (database) {
+        FreeBoardScreen(onSearchPosition: (fen) => setState(() {
+          _positionFilter = fen;
+          _section = 0;
+        }), onSaved: (database) {
           final index = _tabs.indexWhere((tab) => tab.path == database.path);
           if (index >= 0) setState(() => _tabs[index] = database);
           _refreshRecent();
         }),
+        RepertoireScreen(refreshToken: _repertoireRefresh),
         const SettingsScreen(),
       ]),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _section,
-        onDestinationSelected: (index) => setState(() => _section = index),
+        onDestinationSelected: (index) => setState(() {
+          _section = index;
+          if (index == 2) _repertoireRefresh++;
+        }),
         destinations: const [
           NavigationDestination(icon: Icon(Icons.library_books_outlined),
               selectedIcon: Icon(Icons.library_books), label: 'Biblioteca'),
           NavigationDestination(icon: Icon(Icons.grid_4x4), label: 'Tablero'),
+          NavigationDestination(icon: Icon(Icons.school_outlined), label: 'Repertorio'),
           NavigationDestination(icon: Icon(Icons.settings_outlined), label: 'Ajustes'),
         ],
       ),
@@ -148,6 +161,7 @@ class _ChadHomePageState extends State<ChadHomePage> {
                 style: Theme.of(context).textTheme.headlineSmall),
             const SizedBox(height: 8),
             const Text('Tus partidas, organizadas y listas para explorar.'),
+            if (_positionFilter != null) const Text('Abre una base para buscar la posición del tablero.'),
             const SizedBox(height: 24),
             FilledButton.icon(
               onPressed: _import,
@@ -217,7 +231,10 @@ class _ChadHomePageState extends State<ChadHomePage> {
             ),
           ),
         Expanded(child: GameListScreen(
+          key: ValueKey(database.path),
           database: database,
+          positionFilter: _positionFilter,
+          onClearPosition: () => setState(() => _positionFilter = null),
           onDatabaseChanged: (updated) => setState(() => _tabs[_selectedTab] = updated),
         )),
       ],
@@ -226,9 +243,12 @@ class _ChadHomePageState extends State<ChadHomePage> {
 }
 
 class GameListScreen extends StatefulWidget {
-  const GameListScreen({required this.database, required this.onDatabaseChanged, super.key});
+  const GameListScreen({required this.database, required this.onDatabaseChanged,
+    this.positionFilter, this.onClearPosition, super.key});
   final PgnDatabase database;
   final ValueChanged<PgnDatabase> onDatabaseChanged;
+  final String? positionFilter;
+  final VoidCallback? onClearPosition;
 
   @override
   State<GameListScreen> createState() => _GameListScreenState();
@@ -236,6 +256,59 @@ class GameListScreen extends StatefulWidget {
 
 class _GameListScreenState extends State<GameListScreen> {
   String _query = '';
+  Future<Map<String, Object>>? _positionResults;
+
+  @override
+  void initState() { super.initState(); _startPositionSearch(); }
+
+  @override
+  void didUpdateWidget(covariant GameListScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.positionFilter != widget.positionFilter || oldWidget.database != widget.database) {
+      _startPositionSearch();
+    }
+  }
+
+  void _startPositionSearch() {
+    final fen = widget.positionFilter;
+    _positionResults = fen == null ? null : compute(searchPosition,
+      {'fen': fen, 'games': widget.database.games.map((game) => game.raw).toList()});
+  }
+
+  Future<void> _restoreBackup() async {
+    try {
+      final store = DatabaseStore();
+      final backups = await store.backups(widget.database);
+      if (!mounted) return;
+      if (backups.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('No hay copias anteriores de esta base.')));
+        return;
+      }
+      final selected = await showDialog<int>(context: context, builder: (context) => SimpleDialog(
+        title: const Text('Restaurar copia de seguridad'),
+        children: [for (var i = 0; i < backups.length; i++) SimpleDialogOption(
+          onPressed: () => Navigator.pop(context, i),
+          child: Text(DateTime.fromMicrosecondsSinceEpoch(
+            int.tryParse(backups[i].uri.pathSegments.last.replaceFirst('.pgn', '')) ?? 0,
+            isUtc: true).toLocal().toString().substring(0, 19)),
+        )],
+      ));
+      if (selected == null || !mounted) return;
+      final confirm = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
+        title: const Text('¿Restaurar esta copia?'),
+        content: const Text('La base actual se guardará como copia de seguridad antes de restaurar.'),
+        actions: [TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancelar')),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Restaurar'))],
+      ));
+      if (confirm != true || !mounted) return;
+      final updated = await store.restoreBackup(widget.database, backups[selected]);
+      if (!mounted) return;
+      widget.onDatabaseChanged(updated);
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Copia restaurada.')));
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('No se pudo restaurar la copia.')));
+    }
+  }
 
   Future<void> _mergeDatabase() async {
     final candidates = (await DatabaseStore().recent())
@@ -283,7 +356,7 @@ class _GameListScreenState extends State<GameListScreen> {
   Widget build(BuildContext context) {
     final games = widget.database.games.where((game) {
       final query = _query.toLowerCase();
-      return '${game.white} ${game.black} ${game.event} ${game.result}'
+      return '${game.white} ${game.black} ${game.event} ${game.result} ${game.tags['Date'] ?? ''} ${game.tags['ECO'] ?? ''} ${game.tags['Opening'] ?? ''}'
           .toLowerCase().contains(query);
     }).toList();
     return Column(
@@ -293,10 +366,15 @@ class _GameListScreenState extends State<GameListScreen> {
           trailing: Row(mainAxisSize: MainAxisSize.min, children: [
             IconButton(tooltip: 'Combinar otra base', icon: const Icon(Icons.merge_type),
               onPressed: _mergeDatabase),
-            IconButton(
-            tooltip: 'Exportar PGN', icon: const Icon(Icons.ios_share),
-            onPressed: () => DatabaseStore().exportDatabase(widget.database),
-            ),
+            PopupMenuButton<String>(tooltip: 'Opciones de la base',
+              onSelected: (action) {
+                if (action == 'export') { DatabaseStore().exportDatabase(widget.database); }
+                if (action == 'restore') { _restoreBackup(); }
+              },
+              itemBuilder: (_) => const [
+                PopupMenuItem(value: 'export', child: Text('Exportar PGN')),
+                PopupMenuItem(value: 'restore', child: Text('Restaurar copia de seguridad')),
+              ]),
             IconButton(
             tooltip: 'Agregar partida',
             icon: const Icon(Icons.add_circle_outline),
@@ -325,35 +403,72 @@ class _GameListScreenState extends State<GameListScreen> {
           padding: const EdgeInsets.symmetric(horizontal: 16),
           child: TextField(
             decoration: const InputDecoration(
-              prefixIcon: Icon(Icons.search), hintText: 'Buscar jugadores o evento'),
+              prefixIcon: Icon(Icons.search), hintText: 'Buscar jugador, evento, fecha o apertura'),
             onChanged: (value) => setState(() => _query = value),
           ),
         ),
-        Expanded(
-          child: games.isEmpty
-              ? const Center(child: Text('No hay partidas que coincidan.'))
-              : ListView.builder(
-                  itemCount: games.length,
-                  itemBuilder: (context, index) {
-                    final game = games[index];
-                    return ListTile(
-                      leading: CircleAvatar(child: Text(game.result)),
-                      title: Text('${game.white} – ${game.black}'),
-                      subtitle: Text(game.event),
-                      trailing: PopupMenuButton<String>(
-                        onSelected: (action) => _gameAction(action, game),
-                        itemBuilder: (_) => const [
-                          PopupMenuItem(value: 'edit', child: Text('Editar')),
-                          PopupMenuItem(value: 'delete', child: Text('Eliminar')),
-                        ],
-                      ),
-                      onTap: () => Navigator.of(context).push(MaterialPageRoute(
-                        builder: (_) => GameReviewScreen(game: game),
-                      )),
-                    );
-                  },
-                ),
+        if (widget.positionFilter != null) ListTile(
+          leading: const Icon(Icons.filter_alt_outlined),
+          title: const Text('Filtrando por la posición del tablero'),
+          subtitle: const Text('Incluye variantes; ignora los contadores del FEN.'),
+          trailing: IconButton(tooltip: 'Quitar filtro de posición', onPressed: widget.onClearPosition,
+            icon: const Icon(Icons.close)),
         ),
+        Expanded(child: FutureBuilder<Map<String, Object>>(
+          future: _positionResults,
+          builder: (context, snapshot) {
+            if (_positionResults != null && snapshot.connectionState != ConnectionState.done) {
+              return const Center(child: CircularProgressIndicator());
+            }
+            if (snapshot.hasError) {
+              return Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
+                const Text('No se pudo buscar la posición.'),
+                TextButton(onPressed: () => setState(_startPositionSearch), child: const Text('Reintentar')),
+              ]));
+            }
+            final data = _positionResults == null ? null : snapshot.data;
+            final indexes = (data?['matches'] as List<int>?)?.toSet();
+            final allowed = indexes == null ? null : indexes.map((i) => widget.database.games[i]).toSet();
+            final filtered = allowed == null ? games : games.where(allowed.contains).toList();
+            final continuations = (data?['continuations'] as Map<String, int>?) ?? {};
+            final results = (data?['results'] as Map<String, int>?) ?? {};
+            final skipped = (data?['skipped'] as int?) ?? 0;
+            return ListView.builder(
+              itemCount: filtered.length + (data == null ? 0 : 1) + (filtered.isEmpty ? 1 : 0),
+              itemBuilder: (context, index) {
+                if (data != null && index == 0) {
+                  final lines = continuations.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
+                  return Card(child: Padding(padding: const EdgeInsets.all(16), child:
+                    Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text('${indexes!.length} partidas con esta posición', style: Theme.of(context).textTheme.titleMedium),
+                      Text('Resultados de la posición: ${results['1-0']} blancas · ${results['0-1']} negras · ${results['1/2-1/2']} tablas · ${results['*']} sin resultado'),
+                      if (lines.isNotEmpty) Text('Continuaciones: ${lines.map((e) => '${e.key} (${e.value})').join(' · ')}'),
+                      if (skipped > 0) Text('$skipped partidas o ramas no se pudieron interpretar por completo.'),
+                    ])));
+                }
+                final gameIndex = index - (data == null ? 0 : 1);
+                if (filtered.isEmpty) return const Padding(padding: EdgeInsets.all(24),
+                  child: Text('No hay partidas que coincidan con los filtros.'));
+                final game = filtered[gameIndex];
+                return ListTile(
+                  leading: CircleAvatar(child: Text(game.result)),
+                  title: Text('${game.white} – ${game.black}'),
+                  subtitle: Text(game.event),
+                  trailing: PopupMenuButton<String>(
+                    onSelected: (action) => _gameAction(action, game),
+                    itemBuilder: (_) => const [
+                      PopupMenuItem(value: 'edit', child: Text('Editar')),
+                      PopupMenuItem(value: 'delete', child: Text('Eliminar')),
+                    ],
+                  ),
+                  onTap: () => Navigator.of(context).push(MaterialPageRoute(
+                    builder: (_) => GameReviewScreen(game: game),
+                  )),
+                );
+              },
+            );
+          },
+        )),
       ],
     );
   }

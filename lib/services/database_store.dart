@@ -16,6 +16,14 @@ class DatabaseStore {
     final temporary = File('${tempDirectory.path}/pending.pgn');
     try {
       await temporary.writeAsString(content, flush: true);
+      if (await file.exists()) {
+        final directory = Directory('${file.parent.path}/.backups/${file.uri.pathSegments.last}');
+        await directory.create(recursive: true);
+        var stamp = DateTime.now().toUtc().microsecondsSinceEpoch;
+        var backup = File('${directory.path}/$stamp.pgn');
+        while (await backup.exists()) { backup = File('${directory.path}/${++stamp}.pgn'); }
+        await file.copy(backup.path);
+      }
       await temporary.rename(file.path);
     } finally {
       if (await tempDirectory.exists()) await tempDirectory.delete(recursive: true);
@@ -151,6 +159,23 @@ class DatabaseStore {
         existing.trim().isEmpty ? addition : '$existing\n\n$addition';
     await _writeAtomically(file, combined);
     return PgnDatabase(name: target.name, path: target.path, games: PgnGame.parseAll(combined));
+  }
+
+  Future<List<File>> backups(PgnDatabase database) async {
+    final file = File(database.path);
+    final directory = Directory('${file.parent.path}/.backups/${file.uri.pathSegments.last}');
+    if (!await directory.exists()) return [];
+    final files = await directory.list().where((item) => item is File && item.path.endsWith('.pgn')).cast<File>().toList();
+    files.sort((a, b) => b.path.compareTo(a.path));
+    return files;
+  }
+
+  Future<PgnDatabase> restoreBackup(PgnDatabase database, File backup) async {
+    final available = await backups(database);
+    if (!available.any((item) => item.path == backup.path)) throw StateError('Copia no encontrada.');
+    final source = await backup.readAsString();
+    await _writeAtomically(File(database.path), source);
+    return PgnDatabase(name: database.name, path: database.path, games: PgnGame.parseAll(source));
   }
 
   Future<void> exportDatabase(PgnDatabase database) async {
