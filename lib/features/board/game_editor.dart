@@ -1,7 +1,11 @@
 import 'package:dartchess/dartchess.dart' as chess;
 import 'package:flutter/material.dart';
 
+import '../../models/board_annotations.dart';
+import 'annotation_list.dart';
 import 'chess_board.dart';
+
+enum _BoardTool { move, arrow, square }
 
 class _Node {
   _Node(this.position, this.pgn, {this.parent, this.san = '', this.ply = 0});
@@ -33,16 +37,21 @@ class _GameEditorState extends State<GameEditor> {
   int? _selected;
   bool _flipped = false;
   bool _invalid = false;
+  _BoardTool _tool = _BoardTool.move;
+  chess.CommentShapeColor _color = chess.CommentShapeColor.green;
 
   @override
   void initState() {
     super.initState();
     try {
-      _game = chess.PgnGame.parsePgn(widget.initialPgn ?? '');
+      final parsed = chess.PgnGame.parsePgn(widget.initialPgn ?? '');
+      _game = chess.PgnGame(headers: parsed.headers, moves: parsed.moves,
+        comments: List.of(parsed.comments));
       _root = _Node(chess.PgnGame.startingPosition(_game.headers), _game.moves);
       _loadChildren(_root);
     } catch (_) {
-      _game = chess.PgnGame.parsePgn('');
+      final parsed = chess.PgnGame.parsePgn('');
+      _game = chess.PgnGame(headers: parsed.headers, moves: parsed.moves, comments: []);
       _root = _Node(chess.Chess.initial, _game.moves);
       _invalid = true;
     }
@@ -75,8 +84,48 @@ class _GameEditorState extends State<GameEditor> {
     widget.onPositionChanged?.call(node.position);
   }
 
+  List<String> get _comments => _current.parent == null ? _game.comments :
+      (_current.pgn as chess.PgnChildNode<chess.PgnNodeData>).data.comments ?? const [];
+
+  void _notifyChanged() {
+    final pgn = _game.makePgn();
+    final separator = pgn.indexOf('\n\n');
+    final moves = (separator < 0 ? pgn : pgn.substring(separator + 2)).trim()
+        .replaceFirst(RegExp(r'\s*(1-0|0-1|1/2-1/2|\*)\s*$'), '');
+    widget.onChanged(moves);
+  }
+
+  void _toggleShape(chess.PgnCommentShape shape) {
+    final updated = BoardAnnotations.toggle(_comments, shape);
+    setState(() {
+      if (_current.parent == null) {
+        _game.comments..clear()..addAll(updated);
+      } else {
+        (_current.pgn as chess.PgnChildNode<chess.PgnNodeData>).data.comments = updated;
+      }
+      _selected = null;
+    });
+    _notifyChanged();
+  }
+
   Future<void> _tap(int index) async {
     if (widget.readOnly || _invalid) return;
+    if (_tool == _BoardTool.square) {
+      final square = chess.Square(index);
+      _toggleShape(chess.PgnCommentShape(color: _color, from: square, to: square));
+      return;
+    }
+    if (_tool == _BoardTool.arrow) {
+      if (_selected == null) {
+        setState(() => _selected = index);
+      } else if (_selected == index) {
+        setState(() => _selected = null);
+      } else {
+        _toggleShape(chess.PgnCommentShape(color: _color,
+          from: chess.Square(_selected!), to: chess.Square(index)));
+      }
+      return;
+    }
     final position = _current.position;
     if (_selected == null) {
       if (position.board.pieceAt(chess.Square(index))?.color == position.turn) {
@@ -110,10 +159,7 @@ class _GameEditorState extends State<GameEditor> {
         final node = _Node(next, pgnNode, parent: _current, san: san, ply: _current.ply + 1);
         _current.children.add(node);
         _go(node);
-        final pgn = _game.makePgn();
-        final moves = pgn.substring(pgn.indexOf('\n\n') + 2).trim()
-            .replaceFirst(RegExp(r'\s*(1-0|0-1|1/2-1/2|\*)\s*$'), '');
-        widget.onChanged(moves);
+        _notifyChanged();
       }
     } else {
       setState(() => _selected = position.board.pieceAt(chess.Square(index))?.color == position.turn ? index : null);
@@ -126,6 +172,7 @@ class _GameEditorState extends State<GameEditor> {
     for (var node = _current; node.parent != null; node = node.parent!) {
       path.insert(0, node);
     }
+    final shapes = BoardAnnotations.read(_comments);
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Row(children: [
         Expanded(child: Text(_current.position.turn == chess.Side.white ? 'Turno de blancas' : 'Turno de negras',
@@ -135,8 +182,28 @@ class _GameEditorState extends State<GameEditor> {
       ]),
       if (_invalid) const Padding(padding: EdgeInsets.only(bottom: 8), child: Text(
         'No se pudo interpretar toda la partida. El tablero es de solo lectura para proteger el PGN original.')),
+      if (!widget.readOnly && !_invalid) ...[
+        Wrap(spacing: 8, children: [
+          for (final option in [(_BoardTool.move, 'Mover'), (_BoardTool.arrow, 'Flecha'), (_BoardTool.square, 'Casilla')])
+            ChoiceChip(label: Text(option.$2), selected: _tool == option.$1,
+              onSelected: (_) => setState(() { _tool = option.$1; _selected = null; })),
+        ]),
+        if (_tool != _BoardTool.move) ...[
+          DropdownButton<chess.CommentShapeColor>(value: _color,
+            items: const [
+              DropdownMenuItem(value: chess.CommentShapeColor.green, child: Text('Verde')),
+              DropdownMenuItem(value: chess.CommentShapeColor.red, child: Text('Rojo')),
+              DropdownMenuItem(value: chess.CommentShapeColor.yellow, child: Text('Amarillo')),
+              DropdownMenuItem(value: chess.CommentShapeColor.blue, child: Text('Azul')),
+            ], onChanged: (value) { if (value != null) setState(() => _color = value); }),
+          Text(_tool == _BoardTool.arrow ? 'Toca el origen y después el destino de la flecha.' :
+            'Toca una casilla para marcarla o quitar la marca.'),
+        ],
+      ],
       ChessBoard(position: _current.position, flipped: _flipped, selected: _selected,
-        onSquare: widget.readOnly || _invalid ? null : _tap),
+        shapes: shapes, onSquare: widget.readOnly || _invalid ? null : _tap),
+      if (shapes.isNotEmpty) AnnotationList(shapes: shapes,
+        onRemove: widget.readOnly || _invalid ? null : _toggleShape),
       const SizedBox(height: 12),
       Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
         OutlinedButton.icon(onPressed: _current.parent == null ? null : () => _go(_current.parent!),

@@ -2,15 +2,18 @@ import 'package:dartchess/dartchess.dart' as chess;
 import 'package:flutter/material.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 
+import 'annotation_overlay.dart';
+
 /// A single board shared by the editor, analysis board and game review.
 class ChessBoard extends StatelessWidget {
   const ChessBoard({required this.position, this.flipped = false, this.selected,
-    this.onSquare, super.key});
+    this.onSquare, this.shapes = const [], super.key});
 
   final chess.Position position;
   final bool flipped;
   final int? selected;
   final ValueChanged<int>? onSquare;
+  final List<chess.PgnCommentShape> shapes;
 
   static const _icons = <String, FaIconData>{
     'k': FontAwesomeIcons.chessKing, 'q': FontAwesomeIcons.chessQueen,
@@ -28,7 +31,8 @@ class ChessBoard extends StatelessWidget {
       constraints: const BoxConstraints(maxWidth: 640),
       child: AspectRatio(
         aspectRatio: 1,
-        child: GridView.builder(
+        child: Stack(fit: StackFit.expand, children: [
+        GridView.builder(
           physics: const NeverScrollableScrollPhysics(),
           itemCount: 64,
           gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 8),
@@ -72,6 +76,8 @@ class ChessBoard extends StatelessWidget {
             );
           },
         ),
+        if (shapes.isNotEmpty) AnnotationOverlay(shapes: shapes, flipped: flipped),
+        ]),
       ),
     ),
   );

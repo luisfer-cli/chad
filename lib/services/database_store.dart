@@ -76,9 +76,13 @@ class DatabaseStore {
     required String result,
     required String moves,
   }) async {
-    final generated = _gamePgn(white: white, black: black, event: event,
+    var generated = _gamePgn(white: white, black: black, event: event,
         date: date, result: result, moves: moves);
-    // Keep imported metadata (including FEN, SetUp and Variant) verbatim.
+    // Preserve unedited Site and Round tags, as well as non-standard metadata.
+    for (final tag in ['Site', 'Round']) {
+      final match = RegExp('^\\[$tag\\s+".*"\\]\\s*\$', multiLine: true).firstMatch(oldGame.raw);
+      if (match != null) generated = generated.replaceFirst('[$tag "?"]', match.group(0)!.trim());
+    }
     const replacedTags = {'Event', 'Site', 'Date', 'Round', 'White', 'Black', 'Result'};
     final extraTags = RegExp(r'^\[(\w+)\s+".*"\]\s*$', multiLine: true)
         .allMatches(oldGame.raw)
@@ -86,15 +90,19 @@ class DatabaseStore {
         .map((match) => match.group(0)!.trim())
         .join('\n');
     final replacement = extraTags.isEmpty ? generated : generated.replaceFirst('\n\n', '\n$extraTags\n\n');
-    final games = database.games.map((game) => game.raw == oldGame.raw
-        ? PgnGame.parseAll(replacement).single : game).toList();
+    final index = database.games.indexOf(oldGame);
+    if (index < 0) throw StateError('La partida ya no está en la base.');
+    final games = List<PgnGame>.of(database.games);
+    games[index] = PgnGame.parseAll(replacement).single;
     final file = File(database.path);
     await file.writeAsString(games.map((game) => game.raw).join('\n\n'), flush: true);
     return PgnDatabase(name: database.name, path: database.path, games: games);
   }
 
   Future<PgnDatabase> removeGame(PgnDatabase database, PgnGame game) async {
-    final remaining = database.games.where((item) => item.raw != game.raw).toList();
+    final index = database.games.indexOf(game);
+    if (index < 0) throw StateError('La partida ya no está en la base.');
+    final remaining = List<PgnGame>.of(database.games)..removeAt(index);
     final file = File(database.path);
     await file.writeAsString(remaining.map((item) => item.raw).join('\n\n'), flush: true);
     return PgnDatabase(name: database.name, path: database.path, games: remaining);
