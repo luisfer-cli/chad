@@ -32,7 +32,11 @@ jobs:
           text = text.replace('compileSdkVersion flutter.compileSdkVersion', 'compileSdkVersion 36')
           path.write_text(text)
           root = Path('android/build.gradle')
-          root.write_text(root.read_text() + "\\n\\nsubprojects { project ->\\n    afterEvaluate {\\n        if (project.hasProperty('android')) {\\n            project.android.compileSdkVersion 36\\n        }\\n    }\\n}\\n")
+          root_kts = Path('android/build.gradle.kts')
+          if root.exists():
+              root.write_text(root.read_text() + "\\n\\nsubprojects { project ->\\n    afterEvaluate {\\n        if (project.hasProperty('android')) {\\n            project.android.compileSdkVersion 36\\n        }\\n    }\\n}\\n")
+          else:
+              root_kts.write_text(root_kts.read_text() + "\\n\\nsubprojects {\\n    afterEvaluate {\\n        extensions.findByName(\\\"android\\\")?.let { android ->\\n            android.javaClass.methods.first { it.name == \\\"setCompileSdkVersion\\\" && it.parameterCount == 1 }.invoke(android, 36)\\n        }\\n    }\\n}\\n")
           PY
       - name: Resolve dependencies
         run: flutter pub get
