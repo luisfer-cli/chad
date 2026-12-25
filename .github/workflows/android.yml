@@ -27,6 +27,7 @@ jobs:
         run: |
           python3 - <<'PY'
           import json
+          import re
           from pathlib import Path
 
           app = next(p for p in (Path('android/app/build.gradle.kts'), Path('android/app/build.gradle')) if p.exists())
@@ -40,9 +41,9 @@ jobs:
           plugin = next(p for p in plugins['plugins']['android'] if p['name'] == 'file_picker')
           gradle = Path(plugin['path']) / 'android' / 'build.gradle'
           source = gradle.read_text()
-          old = 'compileSdk 34'
-          assert source.count(old) == 1, f'Unexpected file_picker compile SDK in {gradle}'
-          gradle.write_text(source.replace(old, 'compileSdk 36'))
+          updated, count = re.subn(r'compileSdk(?:Version)?\s*(?:=\s*)?\d+', 'compileSdk 36', source)
+          assert count >= 1, f'Could not find file_picker compile SDK in {gradle}'
+          gradle.write_text(updated)
           print(f'Patched {gradle}: compileSdk 36')
           PY
       - name: Analyze and test
