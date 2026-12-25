@@ -67,26 +67,24 @@ class _GameReviewScreenState extends State<GameReviewScreen> {
       Text('${widget.game.white} – ${widget.game.black}', style: Theme.of(context).textTheme.titleLarge),
       Text('${widget.game.event} · ${widget.game.result}'),
       const SizedBox(height: 16),
-      Card(child: Padding(padding: const EdgeInsets.all(16), child: GameEditor(
-        initialPgn: widget.game.raw, initialFen: widget.initialFen, readOnly: true, onChanged: (_) {},
-        onPositionChanged: (position) => setState(() => _position = position),
-      ))),
-      const SizedBox(height: 16),
-      Wrap(alignment: WrapAlignment.center, children: [
-        IconButton(tooltip: 'Practicar línea principal', onPressed: () => Navigator.of(context).push(MaterialPageRoute(
-          builder: (_) => PracticeScreen(game: widget.game))),
-          icon: const Icon(Icons.school_outlined)),
-        IconButton(tooltip: 'Analizar partida completa', onPressed: () => Navigator.of(context).push(MaterialPageRoute(
-          builder: (_) => FullGameAnalysisScreen(game: widget.game))),
-          icon: const Icon(Icons.analytics_outlined)),
-        PopupMenuButton<String>(tooltip: 'Añadir al repertorio', onSelected: _addRepertoire,
-          icon: const Icon(Icons.playlist_add), itemBuilder: (_) => const [
-            PopupMenuItem(value: 'white', child: Text('Repertorio de blancas')),
-            PopupMenuItem(value: 'black', child: Text('Repertorio de negras')),
-          ]),
-      ]),
-      const SizedBox(height: 16),
-      if (_position != null) StockfishPanel(position: _position!),
+      StockfishPanel(position: _position ?? chess.Chess.initial, available: _position != null, builder: (context, toggle, analysis) =>
+        Card(child: Padding(padding: const EdgeInsets.all(16), child: GameEditor(
+          initialPgn: widget.game.raw, initialFen: widget.initialFen, readOnly: true, onChanged: (_) {},
+          onPositionChanged: (position) => setState(() => _position = position),
+          analysis: _position == null ? null : analysis,
+          toolbarActions: [
+            if (_position != null) toggle,
+            IconButton(tooltip: 'Practicar línea principal', onPressed: () => Navigator.of(context).push(MaterialPageRoute(
+              builder: (_) => PracticeScreen(game: widget.game))), icon: const Icon(Icons.school_outlined)),
+            IconButton(tooltip: 'Analizar partida completa', onPressed: () => Navigator.of(context).push(MaterialPageRoute(
+              builder: (_) => FullGameAnalysisScreen(game: widget.game))), icon: const Icon(Icons.analytics_outlined)),
+            PopupMenuButton<String>(tooltip: 'Añadir al repertorio', onSelected: _addRepertoire,
+              icon: const Icon(Icons.playlist_add), itemBuilder: (_) => const [
+                PopupMenuItem(value: 'white', child: Text('Repertorio de blancas')),
+                PopupMenuItem(value: 'black', child: Text('Repertorio de negras')),
+              ]),
+          ],
+        )))),
       const SizedBox(height: 16),
       TextField(controller: _noteController, minLines: 2, maxLines: 4,
         decoration: const InputDecoration(labelText: 'Anotación de esta revisión', border: OutlineInputBorder())),
@@ -98,8 +96,10 @@ class _GameReviewScreenState extends State<GameReviewScreen> {
 
 /// Analyses the current position whenever the engine is enabled.
 class StockfishPanel extends StatefulWidget {
-  const StockfishPanel({required this.position, this.onUseLine, super.key});
+  const StockfishPanel({required this.position, required this.builder, this.onUseLine, this.available = true, super.key});
   final chess.Position position;
+  final bool available;
+  final Widget Function(BuildContext context, Widget toggle, Widget analysis) builder;
   final void Function(String fen, List<String> moves)? onUseLine;
   @override
   State<StockfishPanel> createState() => _StockfishPanelState();
@@ -132,7 +132,7 @@ class _StockfishPanelState extends State<StockfishPanel> {
       _enabled = prefs.getBool('stockfish_enabled') ?? false;
       _preferenceLoaded = true;
     });
-    if (_enabled) _start();
+    if (_enabled && widget.available) _start();
   }
 
   void _stop() {
@@ -166,12 +166,12 @@ class _StockfishPanelState extends State<StockfishPanel> {
   @override
   void didUpdateWidget(covariant StockfishPanel oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.position.fen != widget.position.fen && _enabled) {
+    if (_enabled && (oldWidget.position.fen != widget.position.fen || oldWidget.available != widget.available)) {
       _stop();
       _evaluation = null;
       _principal = null;
       _principalUci = [];
-      _start();
+      if (widget.available) _start();
     }
   }
 
@@ -232,7 +232,7 @@ class _StockfishPanelState extends State<StockfishPanel> {
         if (score != null) {
           final value = int.parse(score.group(2)!);
           _evaluation = score.group(1) == 'mate' ? 'Mate en $value' :
-              'Evaluación: ${(value / 100).toStringAsFixed(2)}';
+              (value / 100).toStringAsFixed(2);
         }
         if (sans.isNotEmpty) {
           _principal = sans.join(' ');
@@ -251,22 +251,34 @@ class _StockfishPanelState extends State<StockfishPanel> {
   }
 
   @override
-  Widget build(BuildContext context) => Card(child: Padding(
-    padding: const EdgeInsets.all(16),
-    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      SwitchListTile(
-        contentPadding: EdgeInsets.zero,
-        title: const Text('Stockfish'),
-        subtitle: Text(_enabled ? _status : 'Desactivado'),
-        value: _enabled,
-        onChanged: _preferenceLoaded ? _setEnabled : null,
-      ),
-      if (_evaluation != null) Text('$_evaluation · desde el turno actual'),
-      if (_principal != null) ...[const SizedBox(height: 8), Text('Línea principal: $_principal')],
-      if (widget.onUseLine != null && _principalUci.isNotEmpty)
-        Align(alignment: AlignmentDirectional.centerStart, child: OutlinedButton.icon(
-          onPressed: () => widget.onUseLine!(widget.position.fen, List.of(_principalUci)),
-          icon: const Icon(Icons.playlist_add), label: const Text('Añadir línea al repertorio'))),
-    ]),
-  ));
+  Widget build(BuildContext context) {
+    final toggle = IconButton(
+      tooltip: _enabled ? 'Desactivar Stockfish' : 'Activar Stockfish',
+      isSelected: _enabled,
+      onPressed: _preferenceLoaded ? () => _setEnabled(!_enabled) : null,
+      icon: const Icon(Icons.psychology_outlined),
+      selectedIcon: Icon(Icons.psychology, color: Theme.of(context).colorScheme.primary),
+    );
+    final moves = _principal?.split(' ') ?? <String>[];
+    final analysis = !_enabled ? const SizedBox.shrink() : Card(
+      child: Padding(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          if (moves.isNotEmpty || _evaluation != null)
+            Wrap(spacing: 12, crossAxisAlignment: WrapCrossAlignment.center, children: [
+              if (moves.isNotEmpty) Text(moves.first, style: Theme.of(context).textTheme.titleMedium),
+              if (_evaluation != null) Semantics(label: 'Evaluación desde el turno actual: $_evaluation',
+                child: ExcludeSemantics(child: Text(_evaluation!))),
+            ])
+          else Text(_status),
+          if (moves.length > 1) Text(moves.join(' ')),
+          if (moves.isNotEmpty && (_status.startsWith('No se') || _status.startsWith('Stockfish no')))
+            Text(_status),
+          if (widget.onUseLine != null && _principalUci.isNotEmpty)
+            IconButton(tooltip: 'Añadir línea al repertorio',
+              onPressed: () => widget.onUseLine!(widget.position.fen, List.of(_principalUci)),
+              icon: const Icon(Icons.playlist_add)),
+        ])),
+    );
+    return widget.builder(context, toggle, analysis);
+  }
 }

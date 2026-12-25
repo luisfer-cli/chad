@@ -125,8 +125,8 @@ void main() {
     await tester.pumpWidget(MaterialApp(home: Scaffold(body: SingleChildScrollView(
       child: GameEditor(initialPgn: pgn, onChanged: (_) {}, onPgnChanged: (value) => updated = value),
     ))));
-    await tester.ensureVisible(find.text('Añadir comentario'));
-    await tester.tap(find.text('Añadir comentario'));
+    await tester.ensureVisible(find.byTooltip('Añadir comentario'));
+    await tester.tap(find.byTooltip('Añadir comentario'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), 'Plan central');
     await tester.tap(find.text('Añadir'));
@@ -146,7 +146,9 @@ void main() {
       child: GameEditor(initialPgn: '[Event "Prueba"]\n\n{idea [%csl Ge4]} 1. e4 *',
         onChanged: (_) {}, onPgnChanged: (value) => updated = value),
     ))));
-    await tester.ensureVisible(find.byTooltip('Editar comentario'));
+    await tester.ensureVisible(find.byTooltip('Ver comentarios'));
+    await tester.tap(find.byTooltip('Ver comentarios'));
+    await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Editar comentario'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), 'Nueva idea');
@@ -205,6 +207,47 @@ void main() {
     expect(controller.addEngineLine(fen, ['g1f3', 'e2e4']), isFalse);
     expect(changed, before);
     expect(controller.addEngineLine('$fen ', ['d2d4']), isFalse);
+  });
+
+  testWidgets('los comentarios se consultan desde la barra sin alterar el recorrido', (tester) async {
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: SingleChildScrollView(
+      child: GameEditor(initialPgn: pgn, readOnly: true, onChanged: (_) {}),
+    ))));
+    await tester.ensureVisible(find.text('1. e4'));
+    await tester.tap(find.text('1. e4'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byTooltip('Ver comentarios'));
+    await tester.tap(find.byTooltip('Ver comentarios'));
+    await tester.pumpAndSettle();
+    expect(find.text('comentario'), findsOneWidget);
+    await tester.tap(find.text('Cerrar'));
+    await tester.pumpAndSettle();
+    expect(find.text('1. e4'), findsOneWidget);
+  });
+
+  testWidgets('califica una jugada y conserva otros NAG del PGN', (tester) async {
+    String? updated;
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: SingleChildScrollView(
+      child: GameEditor(initialPgn: '[Event "Prueba"]\n\n1. e4 \$14 e5 *',
+        onChanged: (_) {}, onPgnChanged: (value) => updated = value),
+    ))));
+    await tester.ensureVisible(find.text('1. e4'));
+    await tester.tap(find.text('1. e4'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byTooltip('Calificar jugada'));
+    await tester.tap(find.byTooltip('Calificar jugada'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('!!  Brillante'));
+    await tester.pumpAndSettle();
+    final game = chess.PgnGame.parsePgn(updated!);
+    expect(game.moves.children.first.data.nags, containsAll([14, 3]));
+    expect(find.text('1. e4!!'), findsOneWidget);
+    await tester.ensureVisible(find.byTooltip('Calificar jugada'));
+    await tester.tap(find.byTooltip('Calificar jugada'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Quitar calificación'));
+    await tester.pumpAndSettle();
+    expect(chess.PgnGame.parsePgn(updated!).moves.children.first.data.nags, [14]);
   });
 
   testWidgets('los extremos navegan hasta el inicio y el final de la línea', (tester) async {

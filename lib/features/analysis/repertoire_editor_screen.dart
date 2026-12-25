@@ -77,18 +77,22 @@ class _RepertoireEditorScreenState extends State<RepertoireEditorScreen> {
         Text(widget.item.side == 'white' ? 'Repertorio de blancas' : 'Repertorio de negras',
           style: Theme.of(context).textTheme.titleMedium),
         const Text('Vuelve a una posición y juega otra continuación para crear una variante.'),
-        GameEditor(initialPgn: widget.item.raw, controller: _editor, onChanged: (_) {},
-          onPositionChanged: (position) => setState(() => _position = position),
-          onPgnChanged: (pgn) {
-            setState(() { _pgn = pgn; _dirty = true; });
-          }),
-        if (_position != null) StockfishPanel(position: _position!,
+        StockfishPanel(position: _position ?? chess.Chess.initial, available: _position != null,
           onUseLine: (fen, moves) {
             final added = _editor.addEngineLine(fen, moves);
             ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(added
               ? 'Línea incorporada. Guarda el repertorio para conservarla.'
               : 'No se pudo incorporar la línea en esta posición.')));
-          }),
+          },
+          builder: (context, toggle, analysis) => GameEditor(
+            initialPgn: widget.item.raw, controller: _editor, onChanged: (_) {},
+            onPositionChanged: (position) => setState(() => _position = position),
+            onPgnChanged: (pgn) {
+              setState(() { _pgn = pgn; _dirty = true; });
+            },
+            toolbarActions: [if (_position != null) toggle],
+            analysis: _position == null ? null : analysis,
+          )),
       ]),
     ),
   );

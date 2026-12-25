@@ -88,23 +88,24 @@ class _FreeBoardScreenState extends State<FreeBoardScreen> {
 
   @override
   Widget build(BuildContext context) => ListView(padding: const EdgeInsets.all(8), children: [
-    Card(margin: EdgeInsets.zero, child: Padding(padding: const EdgeInsets.all(8), child: GameEditor(
-      key: ValueKey(_editorVersion),
-      onChanged: (moves) => setState(() { _moves = moves; _dirty = true; }),
-      onPositionChanged: (position) => setState(() => _position = position),
-    ))),
-    Wrap(alignment: WrapAlignment.center, children: [
-      IconButton(tooltip: 'Nueva posición', onPressed: _saving ? null : _newBoard,
-        icon: const Icon(Icons.restart_alt)),
-      IconButton(tooltip: _saving ? 'Guardando…' : 'Guardar partida',
-        onPressed: _moves.isEmpty || _saving ? null : _saveGame,
-        icon: const Icon(Icons.save_outlined)),
-      if (widget.onSearchPosition != null) IconButton(
-        tooltip: 'Buscar posición en biblioteca',
-        onPressed: () => widget.onSearchPosition!(_position.fen),
-        icon: const Icon(Icons.search)),
-    ]),
-    const SizedBox(height: 8),
-    StockfishPanel(position: _position),
+    StockfishPanel(position: _position, builder: (context, toggle, analysis) =>
+      Card(margin: EdgeInsets.zero, child: Padding(padding: const EdgeInsets.all(8), child: GameEditor(
+        key: ValueKey(_editorVersion),
+        onChanged: (moves) => setState(() { _moves = moves; _dirty = true; }),
+        onPositionChanged: (position) => setState(() => _position = position),
+        analysis: analysis,
+        toolbarActions: [
+          toggle,
+          IconButton(tooltip: 'Nueva posición', onPressed: _saving ? null : _newBoard,
+            icon: const Icon(Icons.restart_alt)),
+          IconButton(tooltip: _saving ? 'Guardando…' : 'Guardar partida',
+            onPressed: _moves.isEmpty || _saving ? null : _saveGame,
+            icon: const Icon(Icons.save_outlined)),
+          if (widget.onSearchPosition != null) IconButton(
+            tooltip: 'Buscar posición en biblioteca',
+            onPressed: () => widget.onSearchPosition!(_position.fen),
+            icon: const Icon(Icons.search)),
+        ],
+      )))),
   ]);
 }

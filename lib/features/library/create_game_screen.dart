@@ -19,11 +19,16 @@ class _CreateGameScreenState extends State<CreateGameScreen> {
   final _date = TextEditingController(text: DateTime.now().toIso8601String().substring(0, 10).replaceAll('-', '.'));
   final _moves = TextEditingController();
   String _result = '*';
+  late bool _editingMetadata;
+  late bool _hasBoard;
+  Map<String, String>? _metadataBeforeEdit;
 
   @override
   void initState() {
     super.initState();
     final game = widget.game;
+    _editingMetadata = game == null;
+    _hasBoard = game != null;
     if (game != null) {
       _white.text = game.white;
       _black.text = game.black;
@@ -40,20 +45,70 @@ class _CreateGameScreenState extends State<CreateGameScreen> {
     super.dispose();
   }
 
+  void _openMetadata() {
+    _metadataBeforeEdit = {
+      'white': _white.text, 'black': _black.text, 'event': _event.text,
+      'date': _date.text, 'result': _result,
+    };
+    setState(() => _editingMetadata = true);
+  }
+
+  void _cancelMetadata() {
+    final previous = _metadataBeforeEdit;
+    if (previous != null) {
+      _white.text = previous['white']!;
+      _black.text = previous['black']!;
+      _event.text = previous['event']!;
+      _date.text = previous['date']!;
+      _result = previous['result']!;
+    }
+    setState(() { _metadataBeforeEdit = null; _editingMetadata = false; });
+  }
+
+  void _continueToBoard() {
+    if (!_formKey.currentState!.validate()) return;
+    FocusScope.of(context).unfocus();
+    setState(() { _metadataBeforeEdit = null; _editingMetadata = false; _hasBoard = true; });
+  }
+
+  void _save() {
+    if (!_formKey.currentState!.validate()) {
+      setState(() => _editingMetadata = true);
+      return;
+    }
+    Navigator.of(context).pop({
+      'white': _white.text.trim(), 'black': _black.text.trim(),
+      'event': _event.text.trim(), 'date': _date.text.trim(),
+      'result': _result, 'moves': _moves.text.trim(),
+    });
+  }
+
   @override
-  Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: Text(widget.game == null ? 'Crear partida' : 'Editar partida')),
-        body: Form(
+  Widget build(BuildContext context) => WillPopScope(
+    onWillPop: () async {
+      if (_editingMetadata && _hasBoard) { _cancelMetadata(); return false; }
+      return true;
+    },
+    child: Scaffold(
+      appBar: AppBar(title: Text(_editingMetadata ? 'Datos de la partida' :
+        (widget.game == null ? 'Crear partida' : 'Editar partida'))),
+      body: IndexedStack(index: _editingMetadata ? 0 : 1, children: [
+        Form(
           key: _formKey,
+          autovalidateMode: AutovalidateMode.onUserInteraction,
           child: ListView(padding: const EdgeInsets.all(16), children: [
             TextFormField(controller: _white, decoration: const InputDecoration(labelText: 'Blancas'),
-                validator: _required),
+              textCapitalization: TextCapitalization.words, textInputAction: TextInputAction.next,
+              validator: _required),
             TextFormField(controller: _black, decoration: const InputDecoration(labelText: 'Negras'),
-                validator: _required),
-            TextFormField(controller: _event, decoration: const InputDecoration(labelText: 'Evento')),
-            TextFormField(controller: _date, decoration: const InputDecoration(labelText: 'Fecha (AAAA.MM.DD)')),
+              textCapitalization: TextCapitalization.words, textInputAction: TextInputAction.next,
+              validator: _required),
+            TextFormField(controller: _event, decoration: const InputDecoration(labelText: 'Evento'),
+              textCapitalization: TextCapitalization.sentences, textInputAction: TextInputAction.next),
+            TextFormField(controller: _date, decoration: const InputDecoration(labelText: 'Fecha (AAAA.MM.DD)'),
+              keyboardType: TextInputType.datetime, textInputAction: TextInputAction.done),
             DropdownButtonFormField<String>(
-              initialValue: _result,
+              key: ValueKey(_result), initialValue: _result,
               decoration: const InputDecoration(labelText: 'Resultado'),
               items: const [
                 DropdownMenuItem(value: '*', child: Text('En curso (*)')),
@@ -63,30 +118,26 @@ class _CreateGameScreenState extends State<CreateGameScreen> {
               ],
               onChanged: (value) { if (value != null) setState(() => _result = value); },
             ),
-            const SizedBox(height: 12),
-            Text('Tablero y variantes', style: Theme.of(context).textTheme.titleLarge),
-            const SizedBox(height: 8),
-            if (widget.game != null) const Text(
-              'Al añadir jugadas se normaliza el PGN; revisa las anotaciones especiales antes de guardar.'),
-            Card(child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: GameEditor(initialPgn: widget.game?.raw, onChanged: (moves) => _moves.text = moves),
-            )),
-            const SizedBox(height: 20),
-            FilledButton.icon(
-              onPressed: () {
-                if (!_formKey.currentState!.validate()) return;
-                Navigator.of(context).pop({
-                  'white': _white.text.trim(), 'black': _black.text.trim(),
-                  'event': _event.text.trim(), 'date': _date.text.trim(),
-                  'result': _result, 'moves': _moves.text.trim(),
-                });
-              },
-              icon: const Icon(Icons.save), label: Text(widget.game == null ? 'Guardar en la base' : 'Guardar cambios'),
-            ),
+            const SizedBox(height: 24),
+            FilledButton(onPressed: _continueToBoard, child: Text(_hasBoard ? 'Aplicar' : 'Continuar al tablero')),
+            if (_hasBoard) TextButton(onPressed: _cancelMetadata, child: const Text('Cancelar')),
           ]),
         ),
-      );
+        ListView(padding: const EdgeInsets.all(8), children: [
+          Card(child: Padding(padding: const EdgeInsets.all(8), child: GameEditor(
+            initialPgn: widget.game?.raw,
+            onChanged: (moves) => _moves.text = moves,
+            toolbarActions: [
+              IconButton(tooltip: 'Editar datos de la partida', onPressed: _openMetadata,
+                icon: const Icon(Icons.edit_note)),
+              IconButton(tooltip: 'Guardar partida', onPressed: _save,
+                icon: const Icon(Icons.save_outlined)),
+            ],
+          ))),
+        ]),
+      ]),
+    ),
+  );
 
   String? _required(String? value) => value == null || value.trim().isEmpty ? 'Campo obligatorio' : null;
 }

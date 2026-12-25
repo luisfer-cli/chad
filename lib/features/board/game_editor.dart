@@ -28,7 +28,8 @@ class GameEditorController {
 /// Navigates the complete PGN tree and optionally adds legal continuations.
 class GameEditor extends StatefulWidget {
   const GameEditor({required this.onChanged, this.initialPgn, this.initialFen, this.readOnly = false,
-    this.onPositionChanged, this.onPgnChanged, this.controller, super.key});
+    this.onPositionChanged, this.onPgnChanged, this.controller,
+    this.toolbarActions = const [], this.analysis, super.key});
   final ValueChanged<String> onChanged;
   final ValueChanged<String>? onPgnChanged;
   final GameEditorController? controller;
@@ -36,6 +37,8 @@ class GameEditor extends StatefulWidget {
   final String? initialPgn;
   final String? initialFen;
   final bool readOnly;
+  final List<Widget> toolbarActions;
+  final Widget? analysis;
 
   @override
   State<GameEditor> createState() => _GameEditorState();
@@ -151,7 +154,45 @@ class _GameEditorState extends State<GameEditor> {
     // FEN positions may start with black to move or at a later move number.
     final fenParts = node.parent!.position.fen.split(' ');
     final number = fenParts.length > 5 ? fenParts[5] : '${(node.ply + 1) ~/ 2}';
-    return '$number${node.parent!.position.turn == chess.Side.white ? '.' : '...'} ${node.san}';
+    return '$number${node.parent!.position.turn == chess.Side.white ? '.' : '...'} ${node.san}${_rating(node)}';
+  }
+
+  static const _ratings = <int, String>{1: '!', 2: '?', 3: '!!', 4: '??', 5: '!?', 6: '?!'};
+
+  String _rating(_Node node) {
+    final nags = (node.pgn as chess.PgnChildNode<chess.PgnNodeData>).data.nags ?? const <int>[];
+    return nags.where(_ratings.containsKey).map((nag) => _ratings[nag]!).join();
+  }
+
+  void _setRating(int rating) {
+    if (_current.parent == null || widget.readOnly || _invalid) return;
+    final data = (_current.pgn as chess.PgnChildNode<chess.PgnNodeData>).data;
+    setState(() {
+      data.nags = [...?data.nags?.where((nag) => !_ratings.containsKey(nag)), if (rating != 0) rating];
+    });
+    _notifyChanged();
+  }
+
+  Future<void> _showComments() async {
+    final comments = <(int, String)>[];
+    for (var i = 0; i < _comments.length; i++) {
+      final text = _comments[i].replaceAll(RegExp(r'\[%[^\]]+\]'), '').trim();
+      if (text.isNotEmpty) comments.add((i, text));
+    }
+    if (comments.isEmpty) return;
+    final edit = await showDialog<int>(context: context, builder: (context) => AlertDialog(
+      title: const Text('Comentarios'),
+      content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
+        for (final (index, text) in comments) ListTile(
+          title: Text(text),
+          trailing: widget.readOnly || _invalid ? null : IconButton(
+            tooltip: 'Editar comentario', icon: const Icon(Icons.edit_outlined),
+            onPressed: () => Navigator.pop(context, index)),
+        ),
+      ])),
+      actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cerrar'))],
+    ));
+    if (mounted && edit != null) await _editComment(edit);
   }
 
   void _go(_Node node) {
@@ -379,6 +420,28 @@ class _GameEditorState extends State<GameEditor> {
             ),
         IconButton(tooltip: 'Girar tablero', onPressed: () => setState(() => _flipped = !_flipped),
           icon: const Icon(Icons.rotate_90_degrees_ccw)),
+        if (!widget.readOnly && !_invalid) ...[
+          IconButton(tooltip: 'Añadir comentario', onPressed: _addComment,
+            icon: const Icon(Icons.add_comment_outlined)),
+          PopupMenuButton<int>(
+            tooltip: 'Calificar jugada', enabled: _current.parent != null,
+            icon: const Icon(Icons.grade_outlined), onSelected: _setRating,
+            itemBuilder: (_) => const [
+              PopupMenuItem(value: 3, child: Text('!!  Brillante')),
+              PopupMenuItem(value: 1, child: Text('!  Buena')),
+              PopupMenuItem(value: 5, child: Text('!?  Interesante')),
+              PopupMenuItem(value: 6, child: Text('?!  Dudosa')),
+              PopupMenuItem(value: 2, child: Text('?  Error')),
+              PopupMenuItem(value: 4, child: Text('??  Error grave')),
+              PopupMenuItem(value: 0, child: Text('Quitar calificación')),
+            ],
+          ),
+        ],
+        IconButton(tooltip: 'Ver comentarios',
+          onPressed: _comments.any((comment) => comment.replaceAll(RegExp(r'\[%[^\]]+\]'), '').trim().isNotEmpty)
+            ? _showComments : null,
+          icon: const Icon(Icons.comment)),
+        ...widget.toolbarActions,
       ]),
       if (!widget.readOnly && !_invalid) ...[
         if (_tool != _BoardTool.move) ...[
@@ -412,21 +475,11 @@ class _GameEditorState extends State<GameEditor> {
         IconButton(tooltip: 'Ir al final de la línea', onPressed: _current.children.isEmpty ? null : _goLast,
           icon: const Icon(Icons.last_page)),
       ]),
+      if (widget.analysis != null) widget.analysis!,
       if (shapes.isNotEmpty) AnnotationList(shapes: shapes,
         onRemove: widget.readOnly || _invalid ? null : _toggleShape),
-      for (var i = 0; i < _comments.length; i++)
-        if (_comments[i].replaceAll(RegExp(r'\[%[^\]]+\]'), '').trim().isNotEmpty)
-          Row(children: [
-            Expanded(child: Text(_comments[i].replaceAll(RegExp(r'\[%[^\]]+\]'), '').trim())),
-            if (!widget.readOnly && !_invalid) IconButton(tooltip: 'Editar comentario',
-              onPressed: () => _editComment(i), icon: const Icon(Icons.edit_outlined)),
-          ]),
-      if (!widget.readOnly && !_invalid) Align(alignment: AlignmentDirectional.centerStart,
-        child: TextButton.icon(onPressed: _addComment, icon: const Icon(Icons.comment_outlined),
-          label: const Text('Añadir comentario'))),
 
       const SizedBox(height: 8),
-      Text('Jugadas', style: Theme.of(context).textTheme.titleMedium),
       if (_root.children.isNotEmpty) Align(alignment: AlignmentDirectional.centerStart,
         child: TextButton.icon(onPressed: _openTree, icon: const Icon(Icons.account_tree_outlined),
           label: const Text('Ver variantes'))),
@@ -519,7 +572,7 @@ class _MoveTreeScreen extends StatelessWidget {
             TextButton(onPressed: () => Navigator.pop(context, first),
               child: Text('${moveText(first)}${identical(first, current) ? ' ✓' : ''}')),
             if (second != null) TextButton(onPressed: () => Navigator.pop(context, second),
-              child: Text('${second.san}${identical(second, current) ? ' ✓' : ''}')),
+              child: Text('${moveText(second).split(' ').last}${identical(second, current) ? ' ✓' : ''}')),
           ]),
         );
       }),
