@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
 
+import '../../models/pgn_database.dart';
+
 class CreateGameScreen extends StatefulWidget {
-  const CreateGameScreen({super.key});
+  const CreateGameScreen({this.game, super.key});
+  final PgnGame? game;
 
   @override
   State<CreateGameScreen> createState() => _CreateGameScreenState();
@@ -17,6 +20,20 @@ class _CreateGameScreenState extends State<CreateGameScreen> {
   String _result = '*';
 
   @override
+  void initState() {
+    super.initState();
+    final game = widget.game;
+    if (game != null) {
+      _white.text = game.white;
+      _black.text = game.black;
+      _event.text = game.event;
+      _date.text = game.tags['Date'] ?? '';
+      _moves.text = game.moves.replaceFirst(RegExp(r'\\s+(1-0|0-1|1/2-1/2|\\*)$'), '');
+      _result = ['*', '1-0', '0-1', '1/2-1/2'].contains(game.result) ? game.result : '*';
+    }
+  }
+
+  @override
   void dispose() {
     _white.dispose(); _black.dispose(); _event.dispose(); _date.dispose(); _moves.dispose();
     super.dispose();
@@ -24,7 +41,7 @@ class _CreateGameScreenState extends State<CreateGameScreen> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: const Text('Crear partida')),
+        appBar: AppBar(title: Text(widget.game == null ? 'Crear partida' : 'Editar partida')),
         body: Form(
           key: _formKey,
           child: ListView(padding: const EdgeInsets.all(16), children: [
@@ -60,7 +77,7 @@ class _CreateGameScreenState extends State<CreateGameScreen> {
                   'result': _result, 'moves': _moves.text.trim(),
                 });
               },
-              icon: const Icon(Icons.save), label: const Text('Guardar en la base'),
+              icon: const Icon(Icons.save), label: Text(widget.game == null ? 'Guardar en la base' : 'Guardar cambios'),
             ),
           ]),
         ),

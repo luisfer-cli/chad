@@ -52,15 +52,77 @@ class DatabaseStore {
     required String moves,
   }) async {
     final file = File(database.path);
-    final cleanMoves = moves.trim();
-    final pgn = '[Event "${_escape(event)}"]\n'
-        '[Site "?"]\n[Date "$date"]\n[Round "?"]\n'
-        '[White "${_escape(white)}"]\n[Black "${_escape(black)}"]\n'
-        '[Result "$result"]\n\n$cleanMoves $result\n\n';
+    final pgn = _gamePgn(white: white, black: black, event: event,
+        date: date, result: result, moves: moves);
     final existing = await file.readAsString();
-    await file.writeAsString('$existing$pgn', flush: true);
+    final combined = '${existing.trim()}\n\n$pgn';
+    await file.writeAsString(combined, flush: true);
     return PgnDatabase(name: database.name, path: database.path,
-        games: PgnGame.parseAll('$existing$pgn'));
+        games: PgnGame.parseAll(combined));
+  }
+
+  String _gamePgn({required String white, required String black,
+      required String event, required String date, required String result,
+      required String moves}) => '[Event "${_escape(event)}"]\n'
+      '[Site "?"]\n[Date "$date"]\n[Round "?"]\n'
+      '[White "${_escape(white)}"]\n[Black "${_escape(black)}"]\n'
+      '[Result "$result"]\n\n${moves.trim()} $result';
+
+  Future<PgnDatabase> updateGame(PgnDatabase database, PgnGame oldGame, {
+    required String white,
+    required String black,
+    required String event,
+    required String date,
+    required String result,
+    required String moves,
+  }) async {
+    final replacement = _gamePgn(white: white, black: black, event: event,
+        date: date, result: result, moves: moves);
+    final games = database.games.map((game) => game.raw == oldGame.raw
+        ? PgnGame.parseAll(replacement).single : game).toList();
+    final file = File(database.path);
+    await file.writeAsString(games.map((game) => game.raw).join('\n\n'), flush: true);
+    return PgnDatabase(name: database.name, path: database.path, games: games);
+  }
+
+  Future<PgnDatabase> removeGame(PgnDatabase database, PgnGame game) async {
+    final remaining = database.games.where((item) => item.raw != game.raw).toList();
+    final file = File(database.path);
+    await file.writeAsString(remaining.map((item) => item.raw).join('\n\n'), flush: true);
+    return PgnDatabase(name: database.name, path: database.path, games: remaining);
+  }
+
+  Future<PgnDatabase> merge(PgnDatabase target, PgnDatabase source) async {
+    if (target.path == source.path) throw const FormatException('No puedes combinar una base consigo misma.');
+    final file = File(target.path);
+    final existing = await file.readAsString();
+    final addition = source.games.map((game) => game.raw).join('\n\n');
+    final combined = [existing.trim(), addition.trim()].where((part) => part.isNotEmpty).join('\n\n');
+    await file.writeAsString(combined, flush: true);
+    return PgnDatabase(name: target.name, path: target.path, games: PgnGame.parseAll(combined));
+  }
+
+  Future<void> exportDatabase(PgnDatabase database) async {
+    final bytes = utf8.encode(database.games.map((game) => game.raw).join('\n\n'));
+    final path = await FilePicker.platform.saveFile(
+      dialogTitle: 'Exportar base PGN',
+      fileName: database.name.toLowerCase().endsWith('.pgn') ? database.name : '${database.name}.pgn',
+      type: FileType.custom,
+      allowedExtensions: const ['pgn'],
+      bytes: bytes,
+    );
+    if (path == null) return;
+    if (Platform.isAndroid || Platform.isIOS) return;
+    await File(path).writeAsBytes(bytes, flush: true);
+  }
+
+  Future<void> deleteDatabase(PgnDatabase database) async {
+    final file = File(database.path);
+    if (await file.exists()) await file.delete();
+    final prefs = await SharedPreferences.getInstance();
+    final paths = prefs.getStringList(_indexKey) ?? <String>[];
+    paths.remove(database.path);
+    await prefs.setStringList(_indexKey, paths);
   }
 
   String _escape(String value) => value.replaceAll('"', "'");

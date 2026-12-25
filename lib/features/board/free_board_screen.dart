@@ -2,6 +2,7 @@ import 'package:dartchess/dartchess.dart' as chess;
 import 'package:flutter/material.dart';
 
 import '../analysis/game_review_screen.dart';
+import '../../services/database_store.dart';
 
 class FreeBoardScreen extends StatefulWidget {
   const FreeBoardScreen({super.key});
@@ -15,6 +16,32 @@ class _FreeBoardScreenState extends State<FreeBoardScreen> {
   int? _selected;
   bool _flipped = false;
   final _history = <String>[];
+
+  Future<void> _saveGame() async {
+    final controller = TextEditingController(text: 'Partida libre');
+    final name = await showDialog<String>(context: context, builder: (context) => AlertDialog(
+      title: const Text('Guardar partida'),
+      content: TextField(controller: controller, decoration: const InputDecoration(labelText: 'Nombre de la base')),
+      actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancelar')),
+        FilledButton(onPressed: () => Navigator.pop(context, controller.text), child: const Text('Guardar'))],
+    ));
+    controller.dispose();
+    if (name == null || name.trim().isEmpty || !mounted) return;
+    try {
+      final store = DatabaseStore();
+      final database = await store.createDatabase(name.trim());
+      final today = DateTime.now().toIso8601String().substring(0, 10).replaceAll('-', '.');
+      await store.addGame(database, white: 'Blancas', black: 'Negras',
+        event: 'Tablero libre', date: today, result: '*',
+        moves: _history.asMap().entries.map((entry) =>
+          '${entry.key ~/ 2 + 1}${entry.key.isEven ? '.' : '...'} ${entry.value}').join(' '));
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Partida guardada en ${database.name}.')));
+    } catch (error) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('No se pudo guardar: $error')));
+    }
+  }
 
   void _tap(int index) {
     setState(() {
@@ -75,6 +102,8 @@ class _FreeBoardScreenState extends State<FreeBoardScreen> {
           OutlinedButton.icon(onPressed: () => setState(() {
             _position = chess.Chess.initial; _selected = null; _history.clear();
           }), icon: const Icon(Icons.restart_alt), label: const Text('Nueva posición')),
+          OutlinedButton.icon(onPressed: _history.isEmpty ? null : _saveGame,
+            icon: const Icon(Icons.save_outlined), label: const Text('Guardar partida')),
           FilledButton.icon(
             onPressed: () => Navigator.of(context).push(MaterialPageRoute(
               builder: (_) => StockfishAnalysisScreen(fen: _position.fen))),

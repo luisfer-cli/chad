@@ -233,6 +233,48 @@ class GameListScreen extends StatefulWidget {
 class _GameListScreenState extends State<GameListScreen> {
   String _query = '';
 
+  Future<void> _mergeDatabase() async {
+    final candidates = (await DatabaseStore().recent())
+        .where((database) => database.path != widget.database.path).toList();
+    if (!mounted || candidates.isEmpty) return;
+    final source = await showDialog<PgnDatabase>(context: context, builder: (context) => SimpleDialog(
+      title: const Text('Combinar desde'),
+      children: candidates.map((database) => SimpleDialogOption(
+        onPressed: () => Navigator.pop(context, database),
+        child: Text('${database.name} · ${database.games.length} partidas'),
+      )).toList(),
+    ));
+    if (source == null || !mounted) return;
+    final updated = await DatabaseStore().merge(widget.database, source);
+    widget.onDatabaseChanged(updated);
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text('Base combinada: ${updated.games.length} partidas.')));
+  }
+
+  Future<void> _gameAction(String action, PgnGame game) async {
+    final store = DatabaseStore();
+    if (action == 'edit') {
+      final data = await Navigator.of(context).push<Map<String, String>>(
+        MaterialPageRoute(builder: (_) => CreateGameScreen(game: game)),
+      );
+      if (data == null || !mounted) return;
+      final updated = await store.updateGame(widget.database, game,
+        white: data['white']!, black: data['black']!, event: data['event']!,
+        date: data['date']!, result: data['result']!, moves: data['moves']!);
+      widget.onDatabaseChanged(updated);
+      return;
+    }
+    final confirmed = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
+      title: const Text('Eliminar partida'),
+      content: Text('¿Eliminar ${game.white} – ${game.black}?'),
+      actions: [TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancelar')),
+        FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Eliminar'))],
+    ));
+    if (confirmed != true || !mounted) return;
+    final updated = await store.removeGame(widget.database, game);
+    widget.onDatabaseChanged(updated);
+  }
+
   @override
   Widget build(BuildContext context) {
     final games = widget.database.games.where((game) {
@@ -244,7 +286,14 @@ class _GameListScreenState extends State<GameListScreen> {
       children: [
         ListTile(
           title: Text(widget.database.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-          trailing: IconButton(
+          trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+            IconButton(tooltip: 'Combinar otra base', icon: const Icon(Icons.merge_type),
+              onPressed: _mergeDatabase),
+            IconButton(
+            tooltip: 'Exportar PGN', icon: const Icon(Icons.ios_share),
+            onPressed: () => DatabaseStore().exportDatabase(widget.database),
+            ),
+            IconButton(
             tooltip: 'Agregar partida',
             icon: const Icon(Icons.add_circle_outline),
             onPressed: () async {
@@ -263,7 +312,8 @@ class _GameListScreenState extends State<GameListScreen> {
                     SnackBar(content: Text('Error al guardar: $error')));
               }
             },
-          ),
+            ),
+          ]),
           subtitle: Text('${widget.database.games.length} partidas'),
           leading: const Icon(Icons.storage),
         ),
@@ -286,7 +336,13 @@ class _GameListScreenState extends State<GameListScreen> {
                       leading: CircleAvatar(child: Text(game.result)),
                       title: Text('${game.white} – ${game.black}'),
                       subtitle: Text(game.event),
-                      trailing: const Icon(Icons.chevron_right),
+                      trailing: PopupMenuButton<String>(
+                        onSelected: (action) => _gameAction(action, game),
+                        itemBuilder: (_) => const [
+                          PopupMenuItem(value: 'edit', child: Text('Editar')),
+                          PopupMenuItem(value: 'delete', child: Text('Eliminar')),
+                        ],
+                      ),
                       onTap: () => Navigator.of(context).push(MaterialPageRoute(
                         builder: (_) => GameReviewScreen(game: game),
                       )),
