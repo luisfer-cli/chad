@@ -15,9 +15,11 @@ void main() {
       database: database, onDatabaseChanged: (_) {},
     ))));
     await tester.tap(find.byTooltip('Opciones de la base'));
-    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
     await tester.tap(find.text('Seleccionar partidas'));
-    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
     expect(find.byType(Checkbox), findsNWidgets(2));
     await tester.tap(find.byType(Checkbox).first);
     await tester.pump();
