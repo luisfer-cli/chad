@@ -55,6 +55,35 @@ void main() {
     expect(BoardAnnotations.read(parsed.comments).single.from.name, 'e4');
   });
 
+  testWidgets('crea, gira y elimina una flecha sin perder comentarios', (tester) async {
+    tester.view.physicalSize = const Size(800, 1200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    String? changed;
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: SingleChildScrollView(
+      child: GameEditor(initialPgn: pgn, onChanged: (value) => changed = value),
+    ))));
+    await tester.tap(find.text('1. e4'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Flecha'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsLabel('e2, vacía'));
+    await tester.tap(find.bySemanticsLabel('e4, peón blanco'));
+    await tester.pumpAndSettle();
+    expect(changed, contains('[%cal Ge2e4]'));
+    expect(changed, contains('comentario'));
+    expect(find.text('Flecha verde de e2 a e4'), findsOneWidget);
+    await tester.tap(find.byTooltip('Girar tablero'));
+    await tester.pumpAndSettle();
+    expect(find.text('Flecha verde de e2 a e4'), findsOneWidget);
+    await tester.ensureVisible(find.byTooltip('Quitar Flecha verde de e2 a e4'));
+    await tester.tap(find.byTooltip('Quitar Flecha verde de e2 a e4'));
+    await tester.pumpAndSettle();
+    expect(changed, isNot(contains('[%cal Ge2e4]')));
+    expect(changed, contains('comentario'));
+  });
+
   testWidgets('la navegación no modifica el PGN', (tester) async {
     String? changed;
     await tester.pumpWidget(MaterialApp(home: Scaffold(body: SingleChildScrollView(
