@@ -20,26 +20,30 @@ jobs:
           cache: true
       - name: Generate Android platform files
         run: flutter create --platforms android --org com.chad --project-name chad .
-      - name: Set Android compile SDK
-        run: |
-          python3 - <<'PY'
-          from pathlib import Path
-          gradle = Path('android/app/build.gradle')
-          kts = Path('android/app/build.gradle.kts')
-          path = gradle if gradle.exists() else kts
-          text = path.read_text()
-          text = text.replace('compileSdk = flutter.compileSdkVersion', 'compileSdk = 36')
-          text = text.replace('compileSdkVersion flutter.compileSdkVersion', 'compileSdkVersion 36')
-          path.write_text(text)
-          root = Path('android/build.gradle')
-          root_kts = Path('android/build.gradle.kts')
-          if root.exists():
-              root.write_text(root.read_text() + "\\n\\nsubprojects { project ->\\n    afterEvaluate {\\n        if (project.hasProperty('android')) {\\n            project.android.compileSdkVersion 36\\n        }\\n    }\\n}\\n")
-          else:
-              root_kts.write_text(root_kts.read_text() + "\\n\\nsubprojects {\\n    afterEvaluate {\\n        extensions.findByName(\\\"android\\\")?.let { android ->\\n            android.javaClass.methods.first { it.name == \\\"setCompileSdkVersion\\\" && it.parameterCount == 1 }.invoke(android, 36)\\n        }\\n    }\\n}\\n")
-          PY
       - name: Resolve dependencies
         run: flutter pub get
+      - name: Set Android compile SDK to 36
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          app = next(p for p in (Path('android/app/build.gradle.kts'), Path('android/app/build.gradle')) if p.exists())
+          source = app.read_text()
+          old = 'compileSdk = flutter.compileSdkVersion' if app.suffix == '.kts' else 'compileSdkVersion flutter.compileSdkVersion'
+          new = 'compileSdk = 36' if app.suffix == '.kts' else 'compileSdkVersion 36'
+          assert source.count(old) == 1, f'Unexpected app compile SDK in {app}'
+          app.write_text(source.replace(old, new))
+
+          plugins = json.loads(Path('.flutter-plugins-dependencies').read_text())
+          plugin = next(p for p in plugins['plugins']['android'] if p['name'] == 'file_picker')
+          gradle = Path(plugin['path']) / 'android' / 'build.gradle'
+          source = gradle.read_text()
+          old = 'compileSdk 34'
+          assert source.count(old) == 1, f'Unexpected file_picker compile SDK in {gradle}'
+          gradle.write_text(source.replace(old, 'compileSdk 36'))
+          print(f'Patched {gradle}: compileSdk 36')
+          PY
       - name: Analyze and test
         run: |
           flutter analyze --no-fatal-infos
