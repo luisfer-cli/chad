@@ -27,7 +27,7 @@ void main() {
     await tester.ensureVisible(pawn);
     await tester.tap(pawn);
     await tester.pumpAndSettle();
-    final destination = find.bySemanticsLabel('e4, vacía');
+    final destination = find.bySemanticsLabel('e4, vacía, destino legal');
     await tester.ensureVisible(destination);
     await tester.tap(destination);
     await tester.pumpAndSettle();

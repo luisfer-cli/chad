@@ -173,6 +173,14 @@ class _GameEditorState extends State<GameEditor> {
       path.insert(0, node);
     }
     final shapes = BoardAnnotations.read(_comments);
+    final legalTargets = <int>{};
+    if (_selected != null && _tool == _BoardTool.move && !widget.readOnly && !_invalid) {
+      for (var index = 0; index < 64; index++) {
+        if (_current.position.isLegal(chess.NormalMove(from: chess.Square(_selected!), to: chess.Square(index)))) {
+          legalTargets.add(index);
+        }
+      }
+    }
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Row(children: [
         Expanded(child: Text(_current.position.turn == chess.Side.white ? 'Turno de blancas' : 'Turno de negras',
@@ -201,7 +209,8 @@ class _GameEditorState extends State<GameEditor> {
         ],
       ],
       ChessBoard(position: _current.position, flipped: _flipped, selected: _selected,
-        shapes: shapes, onSquare: widget.readOnly || _invalid ? null : _tap),
+        shapes: shapes, legalTargets: legalTargets,
+        onSquare: widget.readOnly || _invalid ? null : _tap),
       if (shapes.isNotEmpty) AnnotationList(shapes: shapes,
         onRemove: widget.readOnly || _invalid ? null : _toggleShape),
       const SizedBox(height: 12),

@@ -7,13 +7,14 @@ import 'annotation_overlay.dart';
 /// A single board shared by the editor, analysis board and game review.
 class ChessBoard extends StatelessWidget {
   const ChessBoard({required this.position, this.flipped = false, this.selected,
-    this.onSquare, this.shapes = const [], super.key});
+    this.onSquare, this.shapes = const [], this.legalTargets = const {}, super.key});
 
   final chess.Position position;
   final bool flipped;
   final int? selected;
   final ValueChanged<int>? onSquare;
   final List<chess.PgnCommentShape> shapes;
+  final Set<int> legalTargets;
 
   static const _icons = <String, FaIconData>{
     'k': FontAwesomeIcons.chessKing, 'q': FontAwesomeIcons.chessQueen,
@@ -51,13 +52,20 @@ class ChessBoard extends StatelessWidget {
             return Semantics(
               button: onSquare != null,
               selected: selected == index,
-              label: '$coordinate, $description',
+              label: '$coordinate, $description${legalTargets.contains(index) ? ', destino legal' : ''}',
               child: Material(
                 color: selected == index ? const Color(0xFFD5B95C) :
                     light ? const Color(0xFFE9E4D4) : const Color(0xFF64816D),
                 child: InkWell(
                   onTap: onSquare == null ? null : () => onSquare!(index),
                   child: LayoutBuilder(builder: (context, constraints) => Stack(children: [
+                    if (legalTargets.contains(index)) Center(child: ExcludeSemantics(child: DecoratedBox(
+                      decoration: BoxDecoration(shape: BoxShape.circle,
+                        color: piece == null ? const Color(0x99303C30) : Colors.transparent,
+                        border: piece == null ? null : Border.all(color: const Color(0xCC303C30), width: 3)),
+                      child: SizedBox(width: constraints.maxWidth * (piece == null ? .25 : .86),
+                        height: constraints.maxHeight * (piece == null ? .25 : .86)),
+                    ))),
                     if (piece != null) Center(child: ExcludeSemantics(child: FaIcon(
                       _icons[key], size: constraints.maxWidth * .65,
                       color: piece.color == chess.Side.white ? const Color(0xFFFFF9EA) : const Color(0xFF17251E),

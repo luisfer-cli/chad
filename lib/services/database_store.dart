@@ -196,7 +196,8 @@ class DatabaseStore {
     final picked = result.files.single;
     final bytes = picked.bytes;
     if (bytes == null) throw const FormatException('No se pudo leer el archivo.');
-    final source = utf8.decode(bytes, allowMalformed: true);
+    // Reject invalid UTF-8 rather than silently replacing bytes in the source.
+    final source = utf8.decode(bytes);
     final directory = await getApplicationDocumentsDirectory();
     final pgnDirectory = Directory('${directory.path}/databases');
     await pgnDirectory.create(recursive: true);

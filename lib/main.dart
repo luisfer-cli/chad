@@ -96,8 +96,10 @@ class _ChadHomePageState extends State<ChadHomePage> {
         await _refreshRecent();
         _open(database);
       }
-    } catch (error) {
-      if (mounted) setState(() => _error = 'No se pudo importar el PGN: $error');
+    } on FormatException {
+      if (mounted) setState(() => _error = 'No se pudo importar el archivo. Comprueba que sea un PGN codificado en UTF-8.');
+    } catch (_) {
+      if (mounted) setState(() => _error = 'No se pudo importar la base. Comprueba el archivo e inténtalo de nuevo.');
     }
   }
 
