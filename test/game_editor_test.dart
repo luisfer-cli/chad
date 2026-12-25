@@ -238,7 +238,8 @@ void main() {
     await tester.tap(find.bySemanticsLabel('d4, vacía, destino legal'));
     await tester.pumpAndSettle();
     expect(moves, contains('d4'));
-    expect(tester.widget<IconButton>(find.byTooltip('Rehacer')).onPressed, isNull);
+    final redoButton = find.ancestor(of: find.byTooltip('Rehacer'), matching: find.byType(IconButton));
+    expect(tester.widget<IconButton>(redoButton).onPressed, isNull);
   });
 
   testWidgets('deshacer y rehacer también restauran calificaciones', (tester) async {
