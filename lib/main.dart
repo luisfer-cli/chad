@@ -9,28 +9,50 @@ import 'features/library/create_game_screen.dart';
 import 'features/settings/settings_screen.dart';
 import 'models/pgn_database.dart';
 import 'services/database_store.dart';
+import 'services/app_settings.dart';
+import 'theme/app_theme.dart';
 import 'services/position_search.dart';
 import 'services/repertoire_store.dart';
 
-void main() => runApp(const ChadApp());
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  final settings = AppSettings();
+  try { await settings.load(); } catch (_) { /* Use defaults if local preferences are unavailable. */ }
+  runApp(ChadApp(settings: settings));
+}
 
-class ChadApp extends StatelessWidget {
-  const ChadApp({this.repertoireLoader, super.key});
+class ChadApp extends StatefulWidget {
+  const ChadApp({this.repertoireLoader, this.settings, super.key});
   final Future<List<RepertoireItem>> Function()? repertoireLoader;
+  final AppSettings? settings;
 
   @override
-  Widget build(BuildContext context) => MaterialApp(
-        title: 'CHAD',
-        debugShowCheckedModeBanner: false,
-        theme: ThemeData(
-          colorScheme: ColorScheme.fromSeed(
-            seedColor: const Color(0xFF2D7652),
-            brightness: Brightness.dark,
-          ),
-          useMaterial3: true,
-        ),
-        home: ChadHomePage(repertoireLoader: repertoireLoader),
-      );
+  State<ChadApp> createState() => _ChadAppState();
+}
+
+class _ChadAppState extends State<ChadApp> {
+  late final AppSettings _settings;
+  @override
+  void initState() {
+    super.initState();
+    _settings = widget.settings ?? AppSettings();
+    if (widget.settings == null) _settings.load().catchError((_) {});
+  }
+
+  @override
+  void dispose() {
+    if (widget.settings == null) _settings.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => SettingsScope(settings: _settings,
+    child: AnimatedBuilder(animation: _settings, builder: (context, _) => MaterialApp(
+      title: 'CHAD', debugShowCheckedModeBanner: false,
+      theme: AppTheme.light(_settings.accent), darkTheme: AppTheme.dark(_settings.accent), themeMode: _settings.themeMode,
+      home: ChadHomePage(repertoireLoader: widget.repertoireLoader),
+    )),
+  );
 }
 
 class ChadHomePage extends StatefulWidget {
@@ -114,6 +136,7 @@ class _ChadHomePageState extends State<ChadHomePage> {
   @override
   Widget build(BuildContext context) {
     final hasDatabase = _tabs.isNotEmpty && _selectedTab < _tabs.length;
+    final wide = MediaQuery.sizeOf(context).width >= 600;
     return Scaffold(
       appBar: AppBar(
         title: Text(_section == 1 ? 'Tablero' : 'CHAD'),
@@ -125,7 +148,26 @@ class _ChadHomePageState extends State<ChadHomePage> {
           ),
         ],
       ),
-      body: IndexedStack(index: _section, children: [
+      body: Row(children: [
+        SizedBox(width: wide ? 80 : 0, child: wide ? LayoutBuilder(builder: (context, constraints) =>
+          SingleChildScrollView(child: SizedBox(
+          height: constraints.maxHeight < 360 ? 360 : constraints.maxHeight,
+          child: NavigationRail(
+          selectedIndex: _section,
+          labelType: NavigationRailLabelType.all,
+          onDestinationSelected: (index) => setState(() {
+            _section = index;
+            if (index == 2) _repertoireRefresh++;
+          }),
+          destinations: const [
+            NavigationRailDestination(icon: Icon(Icons.library_books_outlined),
+              selectedIcon: Icon(Icons.library_books), label: Text('Biblioteca')),
+            NavigationRailDestination(icon: Icon(Icons.grid_4x4), label: Text('Tablero')),
+            NavigationRailDestination(icon: Icon(Icons.school_outlined), label: Text('Repertorio')),
+            NavigationRailDestination(icon: Icon(Icons.settings_outlined), label: Text('Ajustes')),
+          ],
+        )))) : null),
+        Expanded(child: IndexedStack(index: _section, children: [
         hasDatabase ? _databaseWorkspace() : _libraryHome(),
         FreeBoardScreen(onSearchPosition: (fen) => setState(() {
           _positionFilter = fen;
@@ -137,8 +179,9 @@ class _ChadHomePageState extends State<ChadHomePage> {
         }),
         RepertoireScreen(refreshToken: _repertoireRefresh, loadItems: widget.repertoireLoader),
         const SettingsScreen(),
+      ])),
       ]),
-      bottomNavigationBar: NavigationBar(
+      bottomNavigationBar: wide ? null : NavigationBar(
         selectedIndex: _section,
         onDestinationSelected: (index) => setState(() {
           _section = index;
@@ -163,20 +206,13 @@ class _ChadHomePageState extends State<ChadHomePage> {
             Text('Chess Advanced Databases',
                 style: Theme.of(context).textTheme.headlineSmall),
             const SizedBox(height: 8),
-            const Text('Tus partidas, organizadas y listas para explorar.'),
-            if (_positionFilter != null) const Text('Abre una base para buscar la posición del tablero.'),
-            const SizedBox(height: 24),
-            FilledButton.icon(
-              onPressed: _import,
-              icon: const Icon(Icons.file_open_outlined),
-              label: const Text('Importar base PGN'),
-            ),
-            const SizedBox(height: 8),
-            OutlinedButton.icon(
-              onPressed: _createDatabase,
-              icon: const Icon(Icons.create_new_folder_outlined),
-              label: const Text('Crear base nueva'),
-            ),
+            if (_positionFilter != null) const Text('Abre una base para buscar la posición.'),
+            Wrap(children: [
+              IconButton(tooltip: 'Importar base PGN', onPressed: _import,
+                icon: const Icon(Icons.file_open_outlined)),
+              IconButton(tooltip: 'Crear base nueva', onPressed: _createDatabase,
+                icon: const Icon(Icons.create_new_folder_outlined)),
+            ]),
             if (_error != null) ...[
               const SizedBox(height: 12),
               Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
@@ -406,7 +442,7 @@ class _GameListScreenState extends State<GameListScreen> {
           padding: const EdgeInsets.symmetric(horizontal: 16),
           child: TextField(
             decoration: const InputDecoration(
-              prefixIcon: Icon(Icons.search), hintText: 'Buscar jugador, evento, fecha o apertura'),
+              prefixIcon: Icon(Icons.search), hintText: 'Buscar en la biblioteca'),
             onChanged: (value) => setState(() => _query = value),
           ),
         ),

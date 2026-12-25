@@ -1,4 +1,5 @@
 import 'package:chad/features/board/game_editor.dart';
+import 'package:chad/features/board/chess_board.dart';
 import 'package:chad/models/board_annotations.dart';
 import 'package:dartchess/dartchess.dart' as chess;
 import 'package:flutter/material.dart';
@@ -207,6 +208,72 @@ void main() {
     expect(controller.addEngineLine(fen, ['g1f3', 'e2e4']), isFalse);
     expect(changed, before);
     expect(controller.addEngineLine('$fen ', ['d2d4']), isFalse);
+  });
+
+  testWidgets('deshacer y rehacer conservan jugadas y descartan el futuro al crear otra línea', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(800, 1200);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    String moves = '';
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: SingleChildScrollView(
+      child: GameEditor(onChanged: (value) => moves = value),
+    ))));
+    await tester.tap(find.bySemanticsLabel('e2, peón blanco'));
+    await tester.tap(find.bySemanticsLabel('e4, vacía, destino legal'));
+    await tester.pumpAndSettle();
+    expect(moves, contains('e4'));
+    await tester.tap(find.byTooltip('Deshacer'));
+    await tester.pumpAndSettle();
+    expect(moves, isNot(contains('e4')));
+    expect(find.bySemanticsLabel('e2, peón blanco'), findsOneWidget);
+    await tester.tap(find.byTooltip('Rehacer'));
+    await tester.pumpAndSettle();
+    expect(moves, contains('e4'));
+    await tester.tap(find.byTooltip('Deshacer'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsLabel('d2, peón blanco'));
+    await tester.tap(find.bySemanticsLabel('d4, vacía, destino legal'));
+    await tester.pumpAndSettle();
+    expect(moves, contains('d4'));
+    expect(tester.widget<IconButton>(find.byTooltip('Rehacer')).onPressed, isNull);
+  });
+
+  testWidgets('deshacer y rehacer también restauran calificaciones', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(800, 1200);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    String? updated;
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: SingleChildScrollView(
+      child: GameEditor(initialPgn: pgn, onChanged: (_) {}, onPgnChanged: (value) => updated = value),
+    ))));
+    await tester.ensureVisible(find.text('1. e4'));
+    await tester.tap(find.text('1. e4'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Calificar jugada'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('!!  Brillante'));
+    await tester.pumpAndSettle();
+    expect(chess.PgnGame.parsePgn(updated!).moves.children.first.data.nags, contains(3));
+    await tester.tap(find.byTooltip('Deshacer'));
+    await tester.pumpAndSettle();
+    expect(chess.PgnGame.parsePgn(updated!).moves.children.first.data.nags ?? [], isNot(contains(3)));
+    await tester.tap(find.byTooltip('Rehacer'));
+    await tester.pumpAndSettle();
+    expect(chess.PgnGame.parsePgn(updated!).moves.children.first.data.nags, contains(3));
+  });
+
+  testWidgets('la sugerencia del motor es temporal y no modifica el PGN', (tester) async {
+    String? changed;
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: SingleChildScrollView(
+      child: GameEditor(engineMove: 'e2e4', onChanged: (value) => changed = value),
+    ))));
+    final board = tester.widget<ChessBoard>(find.byType(ChessBoard));
+    expect(board.shapes.single.from.name, 'e2');
+    expect(board.shapes.single.to.name, 'e4');
+    expect(find.bySemanticsLabel('Stockfish sugiere e2 a e4'), findsOneWidget);
+    expect(changed, isNull);
   });
 
   testWidgets('los comentarios se consultan desde la barra sin alterar el recorrido', (tester) async {

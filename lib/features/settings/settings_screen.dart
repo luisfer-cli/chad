@@ -1,75 +1,92 @@
 import 'package:flutter/material.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
-class SettingsScreen extends StatefulWidget {
+import '../../services/app_settings.dart';
+
+class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key});
 
   @override
-  State<SettingsScreen> createState() => _SettingsScreenState();
-}
-
-class _SettingsScreenState extends State<SettingsScreen> {
-  int _analysisSeconds = 3;
-  bool _confirmDelete = true;
-  bool _loaded = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _load();
+  Widget build(BuildContext context) {
+    final settings = SettingsScope.maybeOf(context);
+    if (settings == null) return const Center(child: Text('No se pudieron cargar los ajustes.'));
+    final theme = Theme.of(context);
+    return ListView(padding: const EdgeInsets.all(16), children: [
+      Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 720),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Text('Ajustes', style: theme.textTheme.headlineSmall),
+          const SizedBox(height: 16),
+          if (settings.saveFailed) Card(child: ListTile(
+            leading: const Icon(Icons.error_outline),
+            title: const Text('No se pudieron guardar algunos ajustes.'),
+            trailing: TextButton(onPressed: settings.retryFailed, child: const Text('Reintentar')),
+          )),
+          Text('Apariencia', style: theme.textTheme.titleMedium),
+          Card(child: Padding(padding: const EdgeInsets.all(16), child:
+            DropdownButtonFormField<ThemeMode>(
+              initialValue: settings.themeMode,
+              decoration: const InputDecoration(labelText: 'Tema', prefixIcon: Icon(Icons.palette_outlined)),
+              items: const [
+                DropdownMenuItem(value: ThemeMode.system, child: Text('Sistema')),
+                DropdownMenuItem(value: ThemeMode.light, child: Text('Claro')),
+                DropdownMenuItem(value: ThemeMode.dark, child: Text('Oscuro')),
+              ],
+              onChanged: (value) { if (value != null) settings.setTheme(value); },
+            ))),
+          Card(child: Padding(padding: const EdgeInsets.all(16), child:
+            DropdownButtonFormField<AppAccent>(
+              initialValue: settings.accent,
+              decoration: const InputDecoration(labelText: 'Color de acento', prefixIcon: Icon(Icons.color_lens_outlined)),
+              items: const [
+                DropdownMenuItem(value: AppAccent.green, child: Text('Verde')),
+                DropdownMenuItem(value: AppAccent.blue, child: Text('Azul')),
+                DropdownMenuItem(value: AppAccent.violet, child: Text('Violeta')),
+                DropdownMenuItem(value: AppAccent.amber, child: Text('Ámbar')),
+              ],
+              onChanged: (value) { if (value != null) settings.setAccent(value); },
+            ))),
+          const SizedBox(height: 16),
+          Text('Stockfish', style: theme.textTheme.titleMedium),
+          Text('Los cambios se aplican al análisis de posición.', style: theme.textTheme.bodySmall),
+          Card(child: Padding(padding: const EdgeInsets.all(16), child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              DropdownButtonFormField<int>(
+                initialValue: settings.analysisSeconds,
+                decoration: const InputDecoration(labelText: 'Tiempo por posición',
+                  prefixIcon: Icon(Icons.timer_outlined)),
+                items: [for (final seconds in AppSettings.durations)
+                  DropdownMenuItem(value: seconds, child: Text('$seconds s'))],
+                onChanged: (value) { if (value != null) settings.setSeconds(value); },
+              ),
+              const SizedBox(height: 16),
+              DropdownButtonFormField<int>(
+                initialValue: settings.skillLevel,
+                decoration: const InputDecoration(labelText: 'Potencia',
+                  helperText: '20: máxima; niveles inferiores limitan el motor.',
+                  prefixIcon: Icon(Icons.speed)),
+                items: [for (var level = 0; level <= 20; level++)
+                  DropdownMenuItem(value: level, child: Text(level == 20 ? '20 · Máxima' : '$level'))],
+                onChanged: (value) { if (value != null) settings.setSkill(value); },
+              ),
+              const SizedBox(height: 16),
+              DropdownButtonFormField<int>(
+                initialValue: settings.variations,
+                decoration: const InputDecoration(labelText: 'Variantes',
+                  helperText: 'Más variantes requieren más tiempo de análisis.',
+                  prefixIcon: Icon(Icons.alt_route)),
+                items: [for (var count = 1; count <= 5; count++)
+                  DropdownMenuItem(value: count, child: Text('$count'))],
+                onChanged: (value) { if (value != null) settings.setVariations(value); },
+              ),
+              SwitchListTile(contentPadding: EdgeInsets.zero,
+                title: const Text('Flecha de la mejor jugada'),
+                value: settings.showBestMove, onChanged: settings.setShowBestMove),
+            ],
+          ))),
+          const SizedBox(height: 16),
+          Text('Información', style: theme.textTheme.titleMedium),
+          const Card(child: ListTile(leading: Icon(Icons.storage_outlined),
+            title: Text('Datos locales'), subtitle: Text('Tus PGN y repertorios permanecen en este dispositivo.'))),
+        ]))),
+    ]);
   }
-
-  Future<void> _load() async {
-    final prefs = await SharedPreferences.getInstance();
-    if (!mounted) return;
-    setState(() {
-      _analysisSeconds = prefs.getInt('analysis_seconds') ?? 3;
-      _confirmDelete = prefs.getBool('confirm_delete') ?? true;
-      _loaded = true;
-    });
-  }
-
-  Future<void> _save(String key, Object value) async {
-    final prefs = await SharedPreferences.getInstance();
-    if (value is int) await prefs.setInt(key, value);
-    if (value is bool) await prefs.setBool(key, value);
-  }
-
-  @override
-  Widget build(BuildContext context) => ListView(padding: const EdgeInsets.all(16), children: [
-        Text('Configuración', style: Theme.of(context).textTheme.headlineSmall),
-        const SizedBox(height: 16),
-        Card(child: Column(children: [
-          ListTile(title: const Text('Análisis Stockfish'),
-              subtitle: const Text('Tiempo de búsqueda por posición')),
-          if (!_loaded) const LinearProgressIndicator(),
-          if (_loaded) Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: DropdownButtonFormField<int>(
-              initialValue: _analysisSeconds,
-              decoration: const InputDecoration(labelText: 'Segundos por posición'),
-              items: const [2, 3, 5, 10].map((value) => DropdownMenuItem(
-                value: value, child: Text('$value segundos'))).toList(),
-              onChanged: (value) {
-                if (value == null) return;
-                setState(() => _analysisSeconds = value);
-                _save('analysis_seconds', value);
-              },
-            ),
-          ),
-          SwitchListTile(
-            title: const Text('Confirmar antes de eliminar'),
-            value: _confirmDelete,
-            onChanged: (value) {
-              setState(() => _confirmDelete = value);
-              _save('confirm_delete', value);
-            },
-          ),
-        ])),
-        const Card(child: ListTile(
-          leading: Icon(Icons.info_outline),
-          title: Text('CHAD · Chess Advanced Databases'),
-          subtitle: Text('Datos PGN guardados localmente en este dispositivo.'),
-        )),
-      ]);
 }

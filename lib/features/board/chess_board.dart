@@ -29,7 +29,7 @@ class ChessBoard extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Center(
     child: ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 640),
+      constraints: BoxConstraints(maxWidth: (MediaQuery.sizeOf(context).height * 0.65).clamp(0.0, 640.0)),
       child: AspectRatio(
         aspectRatio: 1,
         child: Stack(fit: StackFit.expand, children: [

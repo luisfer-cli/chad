@@ -6,6 +6,7 @@ import 'package:stockfish_chess_engine/stockfish_chess_engine.dart';
 import 'package:stockfish_chess_engine/stockfish_chess_engine_state.dart';
 
 import '../../models/pgn_database.dart';
+import '../../services/app_settings.dart';
 
 /// Analyses positions in the recorded main line, not the PGN variations.
 class FullGameAnalysisScreen extends StatefulWidget {
@@ -25,7 +26,9 @@ class _FullGameAnalysisScreenState extends State<FullGameAnalysisScreen> {
   bool _startedSearch = false;
   bool _invalid = false;
   int _index = 0;
-  int _seconds = 2;
+  int _seconds = 3;
+  AppSettings? _settings;
+  bool _initializedSettings = false;
   String? _latestScore;
   String? _latestDepth;
   String _status = 'Analiza cada posición de la línea principal.';
@@ -46,6 +49,16 @@ class _FullGameAnalysisScreenState extends State<FullGameAnalysisScreen> {
         _positions.add(position); _labels.add(label);
       }
     } catch (_) { _invalid = true; }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _settings = SettingsScope.maybeOf(context);
+    if (!_initializedSettings && _settings != null) {
+      _seconds = _settings!.analysisSeconds;
+      _initializedSettings = true;
+    }
   }
 
   void _start() {
@@ -71,6 +84,8 @@ class _FullGameAnalysisScreenState extends State<FullGameAnalysisScreen> {
     } else if (engine.state.value == StockfishState.ready && !_startedSearch) {
       _startedSearch = true;
       engine.stdin = 'uci';
+      engine.stdin = 'setoption name Skill Level value ${_settings?.skillLevel ?? 20}';
+      engine.stdin = 'setoption name MultiPV value 1';
       engine.stdin = 'isready';
       _search();
     }
@@ -129,7 +144,7 @@ class _FullGameAnalysisScreenState extends State<FullGameAnalysisScreen> {
       if (_invalid) const Text('La partida contiene una jugada o posición no interpretada; el análisis está desactivado.'),
       if (!_invalid && _positions.length < 2) const Text('La partida no contiene jugadas para analizar.'),
       DropdownButton<int>(value: _seconds,
-        items: const [1, 2, 3, 5].map((value) => DropdownMenuItem(value: value, child: Text('$value segundos por posición'))).toList(),
+        items: AppSettings.durations.map((value) => DropdownMenuItem(value: value, child: Text('$value segundos por posición'))).toList(),
         onChanged: _running ? null : (value) { if (value != null) setState(() => _seconds = value); }),
       Semantics(liveRegion: true, child: Text(_status)),
       if (_running) LinearProgressIndicator(value: _positions.isEmpty ? null : _index / _positions.length),

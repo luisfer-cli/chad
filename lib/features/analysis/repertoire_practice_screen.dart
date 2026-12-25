@@ -20,7 +20,7 @@ class _RepertoirePracticeScreenState extends State<RepertoirePracticeScreen> {
   List<String> _hint = [];
   bool _saving = false;
   bool _saved = false;
-  String _message = 'Juega cualquier continuación registrada.';
+  String _message = 'Elige una continuación.';
 
   @override
   void initState() {
@@ -34,7 +34,7 @@ class _RepertoirePracticeScreenState extends State<RepertoirePracticeScreen> {
         widget.item.side == 'white' ? chess.Side.white : chess.Side.black);
       _message = _training!.complete
           ? 'No hay jugadas de este bando para practicar en esta línea.'
-          : 'Juega cualquier continuación registrada.';
+          : 'Elige una continuación.';
     } catch (_) {
       _training = null;
       _message = 'No se pudo interpretar el repertorio completo. Revísalo antes de practicar.';
@@ -54,8 +54,8 @@ class _RepertoirePracticeScreenState extends State<RepertoirePracticeScreen> {
       setState(() {
         _saved = true;
         _message = training.remembered
-            ? 'Línea completada sin errores ni pistas. Próximo repaso programado.'
-            : 'Línea completada con errores o pistas. Repaso programado para mañana.';
+            ? 'Línea completada. Repaso programado.'
+            : 'Línea completada. Repaso mañana.';
       });
     } catch (_) {
       if (mounted) setState(() => _message = 'No se pudo guardar el repaso. Inténtalo de nuevo.');
@@ -91,8 +91,7 @@ class _RepertoirePracticeScreenState extends State<RepertoirePracticeScreen> {
     setState(() {
       _selected = null;
       _hint = [];
-      _message = correct ? 'Correcto. Continúa con la siguiente jugada.' :
-          'La jugada no está registrada en esta posición. Inténtalo de nuevo.';
+      _message = correct ? 'Correcto.' : 'Jugada no registrada. Inténtalo de nuevo.';
     });
     if (training.canGrade) await _saveReview();
   }
@@ -104,7 +103,6 @@ class _RepertoirePracticeScreenState extends State<RepertoirePracticeScreen> {
       appBar: AppBar(title: const Text('Practicar repertorio')),
       body: ListView(padding: const EdgeInsets.all(8), children: [
         Text(widget.item.side == 'white' ? 'Blancas' : 'Negras', style: Theme.of(context).textTheme.titleMedium),
-        const Text('Se acepta cualquier continuación registrada. El rival elige entre sus respuestas guardadas.'),
         if (training != null) ...[
           ChessBoard(position: training.current.position, flipped: training.side == chess.Side.black,
             selected: _selected, onSquare: training.complete ? null : _tap),

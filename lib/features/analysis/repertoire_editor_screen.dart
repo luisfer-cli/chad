@@ -84,7 +84,7 @@ class _RepertoireEditorScreenState extends State<RepertoireEditorScreen> {
               ? 'Línea incorporada. Guarda el repertorio para conservarla.'
               : 'No se pudo incorporar la línea en esta posición.')));
           },
-          builder: (context, toggle, analysis) => GameEditor(
+          builder: (context, toggle, analysis, engineMove) => GameEditor(
             initialPgn: widget.item.raw, controller: _editor, onChanged: (_) {},
             onPositionChanged: (position) => setState(() => _position = position),
             onPgnChanged: (pgn) {
@@ -92,6 +92,7 @@ class _RepertoireEditorScreenState extends State<RepertoireEditorScreen> {
             },
             toolbarActions: [if (_position != null) toggle],
             analysis: _position == null ? null : analysis,
+            engineMove: engineMove,
           )),
       ]),
     ),

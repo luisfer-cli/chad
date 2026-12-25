@@ -27,6 +27,8 @@ class _RepertoireScreenState extends State<RepertoireScreen> {
   bool _backupBusy = false;
   final _searchController = TextEditingController();
   String _search = '';
+  String? _sideFilter;
+  bool _dueOnly = false;
   String? _fenFilter;
   Set<String>? _fenMatches;
 
@@ -246,9 +248,12 @@ class _RepertoireScreenState extends State<RepertoireScreen> {
       if (!snapshot.hasData) return const Center(child: CircularProgressIndicator());
       final allItems = snapshot.data!;
       final query = _search.trim().toLowerCase();
+      final now = DateTime.now().toUtc();
       final items = allItems.where((item) {
         final side = item.side == 'white' ? 'blancas' : 'negras';
         return (_fenMatches == null || _fenMatches!.contains(item.id)) &&
+          (_sideFilter == null || item.side == _sideFilter) &&
+          (!_dueOnly || !item.due.isAfter(now)) &&
           (query.isEmpty || item.raw.toLowerCase().contains(query) || side.contains(query));
       }).toList()..sort((a, b) => a.due.compareTo(b.due));
       return ListView.builder(
@@ -256,33 +261,46 @@ class _RepertoireScreenState extends State<RepertoireScreen> {
         itemBuilder: (context, index) {
           if (index == 0) return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text('Mi repertorio', style: Theme.of(context).textTheme.headlineSmall),
-            const Text('Practica las variantes guardadas. Cada línea completada programa el repaso del repertorio.'),
-            Wrap(spacing: 8, children: [
-              FilledButton.icon(onPressed: _backupBusy ? null : _create, icon: const Icon(Icons.add),
-                label: const Text('Crear repertorio')),
-              OutlinedButton.icon(onPressed: _backupBusy ? null : _searchPosition,
-                icon: const Icon(Icons.search), label: const Text('Buscar posición (FEN)')),
-              OutlinedButton.icon(onPressed: _backupBusy ? null : _importPgn,
-                icon: const Icon(Icons.file_open_outlined), label: const Text('Importar PGN')),
-              OutlinedButton.icon(onPressed: _backupBusy ? null : _exportBackup,
-                icon: const Icon(Icons.file_upload_outlined), label: const Text('Exportar copia')),
-              OutlinedButton.icon(onPressed: _backupBusy ? null : _restoreBackup,
-                icon: const Icon(Icons.restore), label: const Text('Restaurar copia')),
+            Wrap(children: [
+              IconButton(tooltip: 'Crear repertorio', onPressed: _backupBusy ? null : _create,
+                icon: const Icon(Icons.add_circle_outline)),
+              IconButton(tooltip: 'Buscar posición (FEN)', onPressed: _backupBusy ? null : _searchPosition,
+                icon: const Icon(Icons.search)),
+              IconButton(tooltip: 'Importar PGN', onPressed: _backupBusy ? null : _importPgn,
+                icon: const Icon(Icons.file_open_outlined)),
+              PopupMenuButton<String>(tooltip: 'Copias de repertorio', enabled: !_backupBusy,
+                onSelected: (action) { if (action == 'export') _exportBackup(); if (action == 'restore') _restoreBackup(); },
+                itemBuilder: (_) => const [
+                  PopupMenuItem(value: 'export', child: Text('Exportar copia')),
+                  PopupMenuItem(value: 'restore', child: Text('Restaurar copia')),
+                ]),
             ]),
             if (_backupBusy) const Text('Procesando…'),
             if (_fenFilter != null) Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: [
-              Text('Posición: $_fenFilter'),
-              TextButton(onPressed: () => setState(() { _fenFilter = null; _fenMatches = null; }),
-                child: const Text('Quitar filtro de posición')),
+              const Text('Posición filtrada'),
+              IconButton(tooltip: 'Quitar filtro de posición',
+                onPressed: () => setState(() { _fenFilter = null; _fenMatches = null; }),
+                icon: const Icon(Icons.close)),
             ]),
             TextField(controller: _searchController, onChanged: (value) => setState(() => _search = value),
-              decoration: InputDecoration(labelText: 'Buscar por nombre, anotación, jugada o bando',
+              decoration: InputDecoration(labelText: 'Buscar', prefixIcon: const Icon(Icons.search),
                 suffixIcon: _search.isEmpty ? null : IconButton(tooltip: 'Limpiar búsqueda',
                   onPressed: () => setState(() { _searchController.clear(); _search = ''; }),
                   icon: const Icon(Icons.clear)))),
+            Wrap(spacing: 8, children: [
+              ChoiceChip(label: const Text('Todos'), selected: _sideFilter == null,
+                onSelected: (_) => setState(() => _sideFilter = null)),
+              ChoiceChip(label: const Text('Blancas'), selected: _sideFilter == 'white',
+                onSelected: (_) => setState(() => _sideFilter = 'white')),
+              ChoiceChip(label: const Text('Negras'), selected: _sideFilter == 'black',
+                onSelected: (_) => setState(() => _sideFilter = 'black')),
+              FilterChip(label: const Text('Pendientes'), selected: _dueOnly,
+                onSelected: (value) => setState(() => _dueOnly = value)),
+            ]),
             if (allItems.isEmpty) const Text('También puedes añadir una partida desde la biblioteca.')
             else if (items.isEmpty) TextButton(onPressed: () => setState(() {
               _searchController.clear(); _search = ''; _fenFilter = null; _fenMatches = null;
+              _sideFilter = null; _dueOnly = false;
             }), child: const Text('Sin resultados. Limpiar filtros')),
             const SizedBox(height: 12),
           ]);
@@ -290,24 +308,31 @@ class _RepertoireScreenState extends State<RepertoireScreen> {
           final games = PgnGame.parseAll(item.raw);
           if (games.isEmpty) return const Card(child: ListTile(title: Text('Partida no interpretable')));
           final game = games.first;
-          final due = !item.due.isAfter(DateTime.now().toUtc());
+          final due = !item.due.isAfter(now);
           final date = item.due.toLocal().toIso8601String().substring(0, 10);
           return Card(child: Padding(padding: const EdgeInsets.all(12), child: Column(
             crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(game.event, style: Theme.of(context).textTheme.titleMedium),
               Text('${game.white} – ${game.black}'),
-              Text('${item.side == 'white' ? 'Blancas' : 'Negras'} · ${due ? 'Pendiente de repaso' : 'Próximo repaso: $date'}'),
-              Wrap(spacing: 8, children: [
-                OutlinedButton.icon(onPressed: _backupBusy ? null : () => _edit(item), icon: const Icon(Icons.edit_outlined),
-                  label: const Text('Editar árbol')),
-                FilledButton.tonalIcon(onPressed: _backupBusy ? null : () => _practice(item),
-                  icon: const Icon(Icons.school_outlined), label: const Text('Practicar')),
-                OutlinedButton(onPressed: _backupBusy ? null : () => _grade(item, false), child: const Text('Repasar mañana')),
-                OutlinedButton(onPressed: _backupBusy ? null : () => _grade(item, true), child: const Text('Lo recordé')),
-                IconButton(tooltip: 'Exportar PGN', onPressed: _backupBusy ? null : () => _exportPgn(item),
-                  icon: const Icon(Icons.file_download_outlined)),
-                IconButton(tooltip: 'Quitar del repertorio', onPressed: _backupBusy ? null : () => _remove(item),
-                  icon: const Icon(Icons.delete_outline)),
+              Text('${item.side == 'white' ? 'Blancas' : 'Negras'} · ${due ? 'Pendiente' : 'Repaso: $date'}'),
+              Wrap(children: [
+                IconButton(tooltip: 'Editar árbol', onPressed: _backupBusy ? null : () => _edit(item),
+                  icon: const Icon(Icons.edit_outlined)),
+                IconButton(tooltip: 'Practicar', onPressed: _backupBusy ? null : () => _practice(item),
+                  icon: const Icon(Icons.school_outlined)),
+                PopupMenuButton<String>(tooltip: 'Opciones del repertorio', enabled: !_backupBusy,
+                  onSelected: (action) {
+                    if (action == 'tomorrow') _grade(item, false);
+                    if (action == 'remembered') _grade(item, true);
+                    if (action == 'export') _exportPgn(item);
+                    if (action == 'remove') _remove(item);
+                  },
+                  itemBuilder: (_) => const [
+                    PopupMenuItem(value: 'tomorrow', child: Text('Repasar mañana')),
+                    PopupMenuItem(value: 'remembered', child: Text('Lo recordé')),
+                    PopupMenuItem(value: 'export', child: Text('Exportar PGN')),
+                    PopupMenuItem(value: 'remove', child: Text('Quitar del repertorio')),
+                  ]),
               ]),
             ],
           )));

@@ -8,6 +8,12 @@ import 'chess_board.dart';
 
 enum _BoardTool { move, arrow, square }
 
+class _EditorSnapshot {
+  const _EditorSnapshot(this.pgn, this.path);
+  final String pgn;
+  final List<int> path;
+}
+
 class _Node {
   _Node(this.position, this.pgn, {this.parent, this.san = '', this.ply = 0});
   final chess.Position position;
@@ -29,7 +35,7 @@ class GameEditorController {
 class GameEditor extends StatefulWidget {
   const GameEditor({required this.onChanged, this.initialPgn, this.initialFen, this.readOnly = false,
     this.onPositionChanged, this.onPgnChanged, this.controller,
-    this.toolbarActions = const [], this.analysis, super.key});
+    this.toolbarActions = const [], this.analysis, this.engineMove, super.key});
   final ValueChanged<String> onChanged;
   final ValueChanged<String>? onPgnChanged;
   final GameEditorController? controller;
@@ -39,6 +45,7 @@ class GameEditor extends StatefulWidget {
   final bool readOnly;
   final List<Widget> toolbarActions;
   final Widget? analysis;
+  final String? engineMove;
 
   @override
   State<GameEditor> createState() => _GameEditorState();
@@ -53,6 +60,8 @@ class _GameEditorState extends State<GameEditor> {
   bool _invalid = false;
   _BoardTool _tool = _BoardTool.move;
   chess.CommentShapeColor _color = chess.CommentShapeColor.green;
+  final List<_EditorSnapshot> _history = [];
+  int _historyIndex = 0;
 
   @override
   void initState() {
@@ -83,6 +92,7 @@ class _GameEditorState extends State<GameEditor> {
         if (mounted) widget.onPositionChanged?.call(_current.position);
       });
     }
+    _history.add(_snapshot());
   }
 
   @override
@@ -195,9 +205,42 @@ class _GameEditorState extends State<GameEditor> {
     if (mounted && edit != null) await _editComment(edit);
   }
 
+  List<int> _currentPath() {
+    final path = <int>[];
+    for (var node = _current; node.parent != null; node = node.parent!) {
+      path.insert(0, node.parent!.children.indexOf(node));
+    }
+    return path;
+  }
+
+  _EditorSnapshot _snapshot() => _EditorSnapshot(_game.makePgn(), _currentPath());
+
   void _go(_Node node) {
     setState(() { _current = node; _selected = null; });
+    if (_history.isNotEmpty) {
+      _history[_historyIndex] = _EditorSnapshot(_history[_historyIndex].pgn, _currentPath());
+    }
     widget.onPositionChanged?.call(node.position);
+  }
+
+  void _restoreHistory(int index) {
+    final snapshot = _history[index];
+    final parsed = chess.PgnGame.parsePgn(snapshot.pgn);
+    final game = chess.PgnGame(headers: parsed.headers, moves: parsed.moves, comments: List.of(parsed.comments));
+    setState(() {
+      _game = game;
+      _root = _Node(chess.PgnGame.startingPosition(game.headers), game.moves);
+      _loadChildren(_root);
+      _current = _root;
+      for (final childIndex in snapshot.path) {
+        if (childIndex < 0 || childIndex >= _current.children.length) break;
+        _current = _current.children[childIndex];
+      }
+      _selected = null;
+      _historyIndex = index;
+    });
+    widget.onPositionChanged?.call(_current.position);
+    _publishChanged();
   }
 
   Future<void> _openTree() async {
@@ -210,6 +253,18 @@ class _GameEditorState extends State<GameEditor> {
       (_current.pgn as chess.PgnChildNode<chess.PgnNodeData>).data.comments ?? const [];
 
   void _notifyChanged() {
+    final snapshot = _snapshot();
+    if (_history[_historyIndex].pgn != snapshot.pgn) {
+      _history.removeRange(_historyIndex + 1, _history.length);
+      _history.add(snapshot);
+      if (_history.length > 100) _history.removeAt(0);
+      _historyIndex = _history.length - 1;
+      setState(() {});
+    }
+    _publishChanged();
+  }
+
+  void _publishChanged() {
     final pgn = _game.makePgn();
     final separator = pgn.indexOf('\n\n');
     final moves = (separator < 0 ? pgn : pgn.substring(separator + 2)).trim()
@@ -401,9 +456,7 @@ class _GameEditorState extends State<GameEditor> {
         }
       }
     }
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      if (_invalid) const Padding(padding: EdgeInsets.only(bottom: 8), child: Text(
-        'No se pudo interpretar toda la partida. El tablero es de solo lectura para proteger el PGN original.')),
+    final toolbar = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Wrap(alignment: WrapAlignment.center, crossAxisAlignment: WrapCrossAlignment.center, children: [
         if (!widget.readOnly && !_invalid)
           for (final option in [
@@ -420,6 +473,12 @@ class _GameEditorState extends State<GameEditor> {
             ),
         IconButton(tooltip: 'Girar tablero', onPressed: () => setState(() => _flipped = !_flipped),
           icon: const Icon(Icons.rotate_90_degrees_ccw)),
+        if (!widget.readOnly && !_invalid) ...[
+          IconButton(tooltip: 'Deshacer', onPressed: _historyIndex > 0 ? () => _restoreHistory(_historyIndex - 1) : null,
+            icon: const Icon(Icons.undo)),
+          IconButton(tooltip: 'Rehacer', onPressed: _historyIndex + 1 < _history.length ? () => _restoreHistory(_historyIndex + 1) : null,
+            icon: const Icon(Icons.redo)),
+        ],
         if (!widget.readOnly && !_invalid) ...[
           IconButton(tooltip: 'Añadir comentario', onPressed: _addComment,
             icon: const Icon(Icons.add_comment_outlined)),
@@ -455,10 +514,25 @@ class _GameEditorState extends State<GameEditor> {
           Text(_tool == _BoardTool.arrow ? 'Toca el origen y después el destino de la flecha.' :
             'Toca una casilla para marcarla o quitar la marca.'),
         ],
-      ],
-      ChessBoard(position: _current.position, flipped: _flipped, selected: _selected,
-        shapes: shapes, legalTargets: legalTargets,
-        onSquare: widget.readOnly || _invalid ? null : _tap),
+      ]
+    ]);
+    chess.NormalMove? engineMove;
+    if (widget.engineMove != null) {
+      try {
+        final move = chess.NormalMove.fromUci(widget.engineMove!);
+        if (_current.position.isLegal(move)) engineMove = move;
+      } catch (_) { /* Ignore invalid or stale engine output. */ }
+    }
+    final board = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Semantics(
+        label: engineMove == null ? null : 'Stockfish sugiere ${engineMove.from.name} a ${engineMove.to.name}',
+        child: ChessBoard(position: _current.position, flipped: _flipped, selected: _selected,
+        shapes: [
+          ...shapes,
+          if (engineMove != null) chess.PgnCommentShape(color: chess.CommentShapeColor.blue,
+            from: engineMove.from, to: engineMove.to),
+        ], legalTargets: legalTargets,
+        onSquare: widget.readOnly || _invalid ? null : _tap)),
       Wrap(alignment: WrapAlignment.center, crossAxisAlignment: WrapCrossAlignment.center, children: [
         IconButton(tooltip: 'Ir al inicio', onPressed: _current.parent == null ? null : () => _go(_root),
           icon: const Icon(Icons.first_page)),
@@ -474,7 +548,9 @@ class _GameEditorState extends State<GameEditor> {
           icon: const Icon(Icons.chevron_right)),
         IconButton(tooltip: 'Ir al final de la línea', onPressed: _current.children.isEmpty ? null : _goLast,
           icon: const Icon(Icons.last_page)),
-      ]),
+      ])
+    ]);
+    final details = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       if (widget.analysis != null) widget.analysis!,
       if (shapes.isNotEmpty) AnnotationList(shapes: shapes,
         onRemove: widget.readOnly || _invalid ? null : _toggleShape),
@@ -501,8 +577,23 @@ class _GameEditorState extends State<GameEditor> {
         Wrap(spacing: 4, children: [
           for (final node in _current.children) ActionChip(label: Text(_moveText(node)), onPressed: () => _go(node)),
         ]),
-      ],
+      ]
     ]);
+    return LayoutBuilder(builder: (context, constraints) {
+      final wide = constraints.maxWidth >= 600 ||
+          (constraints.maxWidth >= 480 && MediaQuery.sizeOf(context).height < 600);
+      return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        if (_invalid) const Padding(padding: EdgeInsets.only(bottom: 8), child: Text(
+          'No se pudo interpretar toda la partida. El tablero es de solo lectura para proteger el PGN original.')),
+        if (wide)
+          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Expanded(child: board),
+            const SizedBox(width: 12),
+            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [toolbar, details])),
+          ])
+        else ...[toolbar, board, details],
+      ]);
+    });
   }
 }
 

@@ -88,12 +88,13 @@ class _FreeBoardScreenState extends State<FreeBoardScreen> {
 
   @override
   Widget build(BuildContext context) => ListView(padding: const EdgeInsets.all(8), children: [
-    StockfishPanel(position: _position, builder: (context, toggle, analysis) =>
+    StockfishPanel(position: _position, builder: (context, toggle, analysis, engineMove) =>
       Card(margin: EdgeInsets.zero, child: Padding(padding: const EdgeInsets.all(8), child: GameEditor(
         key: ValueKey(_editorVersion),
         onChanged: (moves) => setState(() { _moves = moves; _dirty = true; }),
         onPositionChanged: (position) => setState(() => _position = position),
         analysis: analysis,
+        engineMove: engineMove,
         toolbarActions: [
           toggle,
           IconButton(tooltip: 'Nueva posición', onPressed: _saving ? null : _newBoard,

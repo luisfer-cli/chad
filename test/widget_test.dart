@@ -2,6 +2,7 @@ import 'dart:ui';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:chad/main.dart';
+import 'package:chad/features/board/chess_board.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -17,6 +18,31 @@ void main() {
 
     expect(find.text('Chess Advanced Databases'), findsOneWidget);
     expect(find.text('CHAD'), findsOneWidget);
+  });
+
+  testWidgets('el tablero y sus controles caben en horizontal', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(720, 360);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(ChadApp(repertoireLoader: () async => []));
+    await advanceUi(tester);
+    await tester.tap(find.text('Tablero'));
+    await advanceUi(tester);
+    final board = tester.getRect(find.byType(ChessBoard));
+    final next = tester.getRect(find.byTooltip('Siguiente'));
+    expect(board.bottom, lessThanOrEqualTo(360));
+    expect(next.bottom, lessThanOrEqualTo(360));
+    expect(tester.getRect(find.byTooltip('Mover piezas')).left, greaterThan(board.left));
+    await tester.tap(find.bySemanticsLabel('e2, peón blanco'));
+    await advanceUi(tester);
+    await tester.tap(find.bySemanticsLabel('e4, vacía, destino legal'));
+    await advanceUi(tester);
+    expect(find.text('1. e4'), findsOneWidget);
+    tester.view.physicalSize = const Size(360, 720);
+    await advanceUi(tester);
+    expect(find.bySemanticsLabel('e4, peón blanco'), findsOneWidget);
+    expect(find.text('1. e4'), findsOneWidget);
   });
 
   testWidgets('conserva el análisis al cambiar de sección', (tester) async {

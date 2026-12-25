@@ -8,6 +8,8 @@ import 'package:stockfish_chess_engine/stockfish_chess_engine_state.dart';
 
 import '../../models/pgn_database.dart';
 import '../../services/repertoire_store.dart';
+import '../../services/app_settings.dart';
+import 'engine_line.dart';
 import '../board/game_editor.dart';
 import 'practice_screen.dart';
 import 'full_game_analysis_screen.dart';
@@ -67,11 +69,12 @@ class _GameReviewScreenState extends State<GameReviewScreen> {
       Text('${widget.game.white} – ${widget.game.black}', style: Theme.of(context).textTheme.titleLarge),
       Text('${widget.game.event} · ${widget.game.result}'),
       const SizedBox(height: 16),
-      StockfishPanel(position: _position ?? chess.Chess.initial, available: _position != null, builder: (context, toggle, analysis) =>
+      StockfishPanel(position: _position ?? chess.Chess.initial, available: _position != null, builder: (context, toggle, analysis, engineMove) =>
         Card(child: Padding(padding: const EdgeInsets.all(16), child: GameEditor(
           initialPgn: widget.game.raw, initialFen: widget.initialFen, readOnly: true, onChanged: (_) {},
           onPositionChanged: (position) => setState(() => _position = position),
           analysis: _position == null ? null : analysis,
+          engineMove: engineMove,
           toolbarActions: [
             if (_position != null) toggle,
             IconButton(tooltip: 'Practicar línea principal', onPressed: () => Navigator.of(context).push(MaterialPageRoute(
@@ -99,7 +102,7 @@ class StockfishPanel extends StatefulWidget {
   const StockfishPanel({required this.position, required this.builder, this.onUseLine, this.available = true, super.key});
   final chess.Position position;
   final bool available;
-  final Widget Function(BuildContext context, Widget toggle, Widget analysis) builder;
+  final Widget Function(BuildContext context, Widget toggle, Widget analysis, String? engineMove) builder;
   final void Function(String fen, List<String> moves)? onUseLine;
   @override
   State<StockfishPanel> createState() => _StockfishPanelState();
@@ -109,20 +112,37 @@ class _StockfishPanelState extends State<StockfishPanel> {
   Stockfish? _engine;
   StreamSubscription<String>? _output;
   String _status = 'Analiza la posición actual con Stockfish.';
-  String? _evaluation;
-  String? _principal;
-  List<String> _principalUci = [];
+  final Map<int, EngineLine> _lines = {};
+  AppSettings? _settings;
+  (int, int, int)? _configuration;
   bool _enabled = false;
   bool _preferenceLoaded = false;
   int _generation = 0;
   bool _searchSent = false;
   bool _settingsReady = false;
   int _seconds = 3;
+  int _skill = 20;
+  int _variations = 1;
 
   @override
   void initState() {
     super.initState();
     _loadPreference();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _settings = SettingsScope.maybeOf(context);
+    final settings = _settings;
+    if (settings == null) return;
+    final configuration = (settings.analysisSeconds, settings.skillLevel, settings.variations);
+    if (_configuration != null && _configuration != configuration && _enabled) {
+      _stop();
+      _lines.clear();
+      if (widget.available) _start();
+    }
+    _configuration = configuration;
   }
 
   Future<void> _loadPreference() async {
@@ -149,9 +169,7 @@ class _StockfishPanelState extends State<StockfishPanel> {
   Future<void> _setEnabled(bool value) async {
     setState(() {
       _enabled = value;
-      _evaluation = null;
-      _principal = null;
-      _principalUci = [];
+      _lines.clear();
       _status = value ? 'Iniciando motor…' : 'Motor desactivado';
     });
     if (value) {
@@ -168,9 +186,7 @@ class _StockfishPanelState extends State<StockfishPanel> {
     super.didUpdateWidget(oldWidget);
     if (_enabled && (oldWidget.position.fen != widget.position.fen || oldWidget.available != widget.available)) {
       _stop();
-      _evaluation = null;
-      _principal = null;
-      _principalUci = [];
+      _lines.clear();
       if (widget.available) _start();
     }
   }
@@ -181,13 +197,17 @@ class _StockfishPanelState extends State<StockfishPanel> {
     try {
       final engine = Stockfish();
       _engine = engine;
-      _output = engine.stdout.listen(_handleLine, onError: (_) {
-        if (mounted) setState(() => _status = 'No se pudo leer la respuesta del motor.');
+      _output = engine.stdout.listen((line) {
+        if (generation == _generation) _handleLine(line);
+      }, onError: (_) {
+        if (mounted && generation == _generation) setState(() => _status = 'No se pudo leer la respuesta del motor.');
       });
       engine.state.addListener(_onEngineState);
       final prefs = await SharedPreferences.getInstance();
       if (!mounted || generation != _generation) return;
-      _seconds = prefs.getInt('analysis_seconds') ?? 3;
+      _seconds = _settings?.analysisSeconds ?? (prefs.getInt('analysis_seconds') ?? 3);
+      _skill = _settings?.skillLevel ?? (prefs.getInt('stockfish_skill') ?? 20).clamp(0, 20);
+      _variations = _settings?.variations ?? (prefs.getInt('stockfish_variations') ?? 1).clamp(1, 5);
       _settingsReady = true;
       _onEngineState();
     } catch (_) {
@@ -201,6 +221,8 @@ class _StockfishPanelState extends State<StockfishPanel> {
     if (engine.state.value == StockfishState.ready && !_searchSent && _settingsReady) {
       _searchSent = true;
       engine.stdin = 'uci';
+      engine.stdin = 'setoption name Skill Level value $_skill';
+      engine.stdin = 'setoption name MultiPV value $_variations';
       engine.stdin = 'isready';
       engine.stdin = 'position fen ${widget.position.fen}';
       engine.stdin = 'go movetime ${_seconds * 1000}';
@@ -213,32 +235,10 @@ class _StockfishPanelState extends State<StockfishPanel> {
   void _handleLine(String line) {
     if (!mounted) return;
     if (line.startsWith('info ') && line.contains(' pv ')) {
-      final score = RegExp(r'\bscore (cp|mate) (-?\d+)').firstMatch(line);
-      final moves = line.split(' pv ').last.trim().split(RegExp(r'\s+'));
-      var position = widget.position;
-      final sans = <String>[];
-      final validMoves = <String>[];
-      for (final uci in moves) {
-        try {
-          final move = chess.NormalMove.fromUci(uci);
-          if (!position.isLegal(move)) break;
-          final (next, san) = position.makeSan(move);
-          sans.add(san);
-          validMoves.add(uci);
-          position = next;
-        } catch (_) { break; }
+      final parsed = EngineLine.parse(line, widget.position);
+      if (parsed != null && parsed.index <= _variations) {
+        setState(() => _lines[parsed.index] = parsed);
       }
-      setState(() {
-        if (score != null) {
-          final value = int.parse(score.group(2)!);
-          _evaluation = score.group(1) == 'mate' ? 'Mate en $value' :
-              (value / 100).toStringAsFixed(2);
-        }
-        if (sans.isNotEmpty) {
-          _principal = sans.join(' ');
-          _principalUci = validMoves;
-        }
-      });
     } else if (line.startsWith('bestmove')) {
       setState(() => _status = 'Análisis terminado');
     }
@@ -259,26 +259,41 @@ class _StockfishPanelState extends State<StockfishPanel> {
       icon: const Icon(Icons.psychology_outlined),
       selectedIcon: Icon(Icons.psychology, color: Theme.of(context).colorScheme.primary),
     );
-    final moves = _principal?.split(' ') ?? <String>[];
+    final lines = _lines.values.toList()..sort((a, b) => a.index.compareTo(b.index));
+    final theme = Theme.of(context);
     final analysis = !_enabled ? const SizedBox.shrink() : Card(
-      child: Padding(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      elevation: 0,
+      color: theme.colorScheme.surfaceContainerHighest,
+      child: Padding(padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          if (moves.isNotEmpty || _evaluation != null)
-            Wrap(spacing: 12, crossAxisAlignment: WrapCrossAlignment.center, children: [
-              if (moves.isNotEmpty) Text(moves.first, style: Theme.of(context).textTheme.titleMedium),
-              if (_evaluation != null) Semantics(label: 'Evaluación desde el turno actual: $_evaluation',
-                child: ExcludeSemantics(child: Text(_evaluation!))),
-            ])
-          else Text(_status),
-          if (moves.length > 1) Text(moves.join(' ')),
-          if (moves.isNotEmpty && (_status.startsWith('No se') || _status.startsWith('Stockfish no')))
-            Text(_status),
-          if (widget.onUseLine != null && _principalUci.isNotEmpty)
-            IconButton(tooltip: 'Añadir línea al repertorio',
-              onPressed: () => widget.onUseLine!(widget.position.fen, List.of(_principalUci)),
-              icon: const Icon(Icons.playlist_add)),
+          if (lines.isEmpty) Semantics(liveRegion: true, child: Text(_status)),
+          for (final line in lines) ...[
+            if (line.index != lines.first.index) const Divider(),
+            Wrap(spacing: 12, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+              if (line.evaluation != null) Semantics(label: 'Evaluación desde el turno actual: ${line.evaluation}',
+                child: ExcludeSemantics(child: Chip(
+                  visualDensity: VisualDensity.compact,
+                  backgroundColor: theme.colorScheme.secondaryContainer,
+                  label: Text(line.evaluation!, style: theme.textTheme.titleSmall),
+                ))),
+              Semantics(label: 'Variante ${line.index}: ${line.san.first}',
+                child: ExcludeSemantics(child: Text(line.san.first, style: theme.textTheme.titleLarge))),
+              if (widget.onUseLine != null)
+                IconButton(tooltip: 'Añadir variante ${line.index} al repertorio',
+                  onPressed: () => widget.onUseLine!(widget.position.fen, List.of(line.uci)),
+                  icon: const Icon(Icons.playlist_add)),
+            ]),
+            if (line.san.length > 1) ...[
+              const SizedBox(height: 4),
+              Text(line.san.join(' '), style: theme.textTheme.bodyMedium),
+            ],
+          ],
+          if (lines.isNotEmpty && (_status.startsWith('No se') || _status.startsWith('Stockfish no')))
+            Semantics(liveRegion: true, child: Text(_status)),
         ])),
     );
-    return widget.builder(context, toggle, analysis);
+    final best = _lines[1];
+    return widget.builder(context, toggle, analysis,
+      _enabled && (_settings?.showBestMove ?? true) && best != null ? best.uci.first : null);
   }
 }

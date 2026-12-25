@@ -1,0 +1,64 @@
+import 'package:chad/services/app_settings.dart';
+import 'package:chad/theme/app_theme.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+void main() {
+  setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  test('guarda y restaura tema y ajustes del motor', () async {
+    final settings = AppSettings();
+    await settings.load();
+    settings.setTheme(ThemeMode.light);
+    settings.setAccent(AppAccent.violet);
+    settings.setSeconds(10);
+    settings.setSkill(12);
+    settings.setVariations(3);
+    settings.setShowBestMove(false);
+    await settings.pendingWrites;
+    final restored = AppSettings();
+    await restored.load();
+    expect(restored.themeMode, ThemeMode.light);
+    expect(restored.accent, AppAccent.violet);
+    expect(restored.analysisSeconds, 10);
+    expect(restored.skillLevel, 12);
+    expect(restored.variations, 3);
+    expect(restored.showBestMove, isFalse);
+    settings.dispose();
+    restored.dispose();
+  });
+
+  test('los acentos mantienen contraste de texto en ambos temas', () {
+    double contrast(Color a, Color b) {
+      final first = a.computeLuminance();
+      final second = b.computeLuminance();
+      final lighter = first > second ? first : second;
+      final darker = first > second ? second : first;
+      return (lighter + 0.05) / (darker + 0.05);
+    }
+    for (final accent in AppAccent.values) {
+      for (final theme in [AppTheme.light(accent), AppTheme.dark(accent)]) {
+        final scheme = theme.colorScheme;
+        expect(contrast(scheme.primary, scheme.onPrimary), greaterThanOrEqualTo(4.5));
+        expect(contrast(scheme.primaryContainer, scheme.onPrimaryContainer), greaterThanOrEqualTo(4.5));
+        expect(contrast(scheme.secondaryContainer, scheme.onSecondaryContainer), greaterThanOrEqualTo(4.5));
+      }
+    }
+  });
+
+  test('corrige valores fuera de rango y tiempos desconocidos', () async {
+    SharedPreferences.setMockInitialValues({
+      'analysis_seconds': 99, 'stockfish_skill': -1, 'stockfish_variations': 99,
+      'theme_mode': 'desconocido', 'theme_accent': 'desconocido',
+    });
+    final settings = AppSettings();
+    await settings.load();
+    expect(settings.analysisSeconds, 3);
+    expect(settings.skillLevel, 0);
+    expect(settings.variations, 5);
+    expect(settings.themeMode, ThemeMode.dark);
+    expect(settings.accent, AppAccent.green);
+    settings.dispose();
+  });
+}
