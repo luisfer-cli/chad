@@ -25,6 +25,24 @@ void main() {
     expect(selected!.board.pieceAt(chess.Square.parse('c5')!), isNotNull);
   });
 
+  testWidgets('permite navegar directamente desde el árbol completo', (tester) async {
+    tester.view.physicalSize = const Size(800, 1200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    chess.Position? selected;
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: SingleChildScrollView(
+      child: GameEditor(initialPgn: pgn, readOnly: true, onChanged: (_) {},
+        onPositionChanged: (position) => selected = position),
+    ))));
+    await tester.ensureVisible(find.text('Ver árbol completo'));
+    await tester.tap(find.text('Ver árbol completo'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('1... c5'));
+    await tester.pumpAndSettle();
+    expect(selected!.board.pieceAt(chess.Square.parse('c5')!), isNotNull);
+  });
+
   testWidgets('muestra las marcas asociadas a cada posición', (tester) async {
     const annotated = '[Event "Prueba"]\n[Result "*"]\n\n'
         '{[%csl Ra1]} 1. e4 {[%cal Ge2e4]} e5 *';
@@ -96,6 +114,95 @@ void main() {
     await tester.pump();
     expect(current?.fen, c5.fen);
     expect(find.text('1... c5'), findsOneWidget);
+  });
+
+  testWidgets('añade un comentario a la posición y conserva el PGN', (tester) async {
+    tester.view.physicalSize = const Size(800, 1200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    String? updated;
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: SingleChildScrollView(
+      child: GameEditor(initialPgn: pgn, onChanged: (_) {}, onPgnChanged: (value) => updated = value),
+    ))));
+    await tester.ensureVisible(find.text('Añadir comentario'));
+    await tester.tap(find.text('Añadir comentario'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'Plan central');
+    await tester.tap(find.text('Añadir'));
+    await tester.pumpAndSettle();
+    expect(updated, contains('Plan central'));
+    expect(updated, contains('comentario'));
+    expect(updated, contains('c5'));
+  });
+
+  testWidgets('edita un comentario sin perder marcas', (tester) async {
+    tester.view.physicalSize = const Size(800, 1200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    String? updated;
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: SingleChildScrollView(
+      child: GameEditor(initialPgn: '[Event "Prueba"]\n\n{idea [%csl Ge4]} 1. e4 *',
+        onChanged: (_) {}, onPgnChanged: (value) => updated = value),
+    ))));
+    await tester.ensureVisible(find.byTooltip('Editar comentario'));
+    await tester.tap(find.byTooltip('Editar comentario'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'Nueva idea');
+    await tester.tap(find.text('Guardar'));
+    await tester.pumpAndSettle();
+    expect(updated, contains('Nueva idea'));
+    expect(updated, contains('[%csl Ge4]'));
+  });
+
+  testWidgets('elimina una variante sin borrar la línea principal', (tester) async {
+    tester.view.physicalSize = const Size(800, 1200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    String? updated;
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: SingleChildScrollView(
+      child: GameEditor(initialPgn: pgn, onChanged: (_) {}, onPgnChanged: (value) => updated = value),
+    ))));
+    await tester.ensureVisible(find.text('1. e4'));
+    await tester.tap(find.text('1. e4'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('1... c5'));
+    await tester.tap(find.text('1... c5'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Eliminar variante'));
+    await tester.tap(find.text('Eliminar variante'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Eliminar'));
+    await tester.pumpAndSettle();
+    expect(updated, isNot(contains('c5')));
+    expect(updated, contains('e5'));
+    expect(updated, contains('comentario'));
+  });
+
+  testWidgets('incorpora la línea del motor sin perder variantes ni comentarios', (tester) async {
+    tester.view.physicalSize = const Size(800, 1200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final controller = GameEditorController();
+    String? changed;
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: SingleChildScrollView(
+      child: GameEditor(initialPgn: pgn, controller: controller, onChanged: (_) {},
+        onPgnChanged: (value) => changed = value),
+    ))));
+    final fen = chess.Chess.initial.fen;
+    expect(controller.addEngineLine(fen, ['d2d4', 'd7d5']), isTrue);
+    await tester.pump();
+    expect(changed, contains('d4'));
+    expect(changed, contains('d5'));
+    expect(changed, contains('c5'));
+    expect(changed, contains('comentario'));
+    final before = changed;
+    expect(controller.addEngineLine(fen, ['g1f3', 'e2e4']), isFalse);
+    expect(changed, before);
+    expect(controller.addEngineLine('$fen ', ['d2d4']), isFalse);
   });
 
   testWidgets('la navegación no modifica el PGN', (tester) async {

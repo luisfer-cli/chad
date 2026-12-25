@@ -17,6 +17,14 @@ void main() {
     expect((result['results'] as Map)['1/2-1/2'], 1);
   });
 
+  test('valida la sintaxis FEN de la búsqueda', () {
+    expect(isSearchFen(chess.Chess.initial.fen), isTrue);
+    expect(isSearchFen('8/8/8/8/8/8/8/K6k w - -'), isTrue);
+    expect(isSearchFen('8/8/8/8/8/8/8/K7k w - -'), isFalse);
+    expect(isSearchFen('8/8/8/8/8/8/8/K6k x - -'), isFalse);
+    expect(isSearchFen('8/8/8/8/8/8/8/K6k w - - 0 0'), isFalse);
+  });
+
   test('la comparación ignora los contadores pero no el turno ni enroques', () {
     expect(positionKey('8/8/8/8/8/8/8/K6k w - - 4 30'),
         positionKey('8/8/8/8/8/8/8/K6k w - - 0 1'));

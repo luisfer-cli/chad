@@ -87,11 +87,8 @@ class _FreeBoardScreenState extends State<FreeBoardScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => ListView(padding: const EdgeInsets.all(16), children: [
-    Text('Espacio de análisis', style: Theme.of(context).textTheme.headlineSmall),
-    const Text('Explora jugadas, variantes y marcas en el tablero.'),
-    const SizedBox(height: 12),
-    Card(child: Padding(padding: const EdgeInsets.all(16), child: GameEditor(
+  Widget build(BuildContext context) => ListView(padding: const EdgeInsets.all(8), children: [
+    Card(margin: EdgeInsets.zero, child: Padding(padding: const EdgeInsets.all(8), child: GameEditor(
       key: ValueKey(_editorVersion),
       onChanged: (moves) => setState(() { _moves = moves; _dirty = true; }),
       onPositionChanged: (position) => setState(() => _position = position),
@@ -105,7 +102,7 @@ class _FreeBoardScreenState extends State<FreeBoardScreen> {
         onPressed: () => widget.onSearchPosition!(_position.fen),
         icon: const Icon(Icons.search), label: const Text('Buscar posición en biblioteca')),
     ]),
-    const SizedBox(height: 16),
+    const SizedBox(height: 8),
     StockfishPanel(key: ValueKey(_position.fen), position: _position),
   ]);
 }

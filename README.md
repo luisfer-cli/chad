@@ -18,7 +18,7 @@ CHAD está pensado para importar, explorar, buscar, combinar y editar partidas P
 
 ## Compilación
 
-El proyecto usa Flutter. GitHub Actions prepara Flutter y Android SDK y publica un APK como artefacto en cada ejecución manual o cambio a `main`. Para crear una GitHub Release con el APK adjunto, crea y publica un tag de versión, por ejemplo `v0.1.0`:
+El proyecto usa Flutter. GitHub Actions prepara Flutter y Android SDK y publica un APK como artefacto en cada ejecución manual o cambio a `main`. Cada push a `main` también crea una GitHub Release de prueba (`main-<número de ejecución>`) con el APK adjunto. Para crear una Release de versión, crea y publica un tag, por ejemplo `v0.1.0`:
 
 ```sh
 git tag v0.1.0

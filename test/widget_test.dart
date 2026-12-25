@@ -1,10 +1,24 @@
+import 'dart:io';
 import 'dart:ui';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:chad/main.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sqflite/sqflite.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 void main() {
+  late Directory databaseDirectory;
+  setUpAll(() async {
+    sqfliteFfiInit();
+    databaseFactory = databaseFactoryFfi;
+    databaseDirectory = await Directory.systemTemp.createTemp('chad_widget_test_');
+    await databaseFactory.setDatabasesPath(databaseDirectory.path);
+  });
+  tearDownAll(() async {
+    await databaseFactory.deleteDatabase('${databaseDirectory.path}/repertoire.db');
+    await databaseDirectory.delete(recursive: true);
+  });
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
   testWidgets('muestra la identidad de CHAD', (tester) async {

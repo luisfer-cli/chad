@@ -98,8 +98,9 @@ class _GameReviewScreenState extends State<GameReviewScreen> {
 
 /// On-demand engine analysis for a single position. A new key disposes the old search.
 class StockfishPanel extends StatefulWidget {
-  const StockfishPanel({required this.position, super.key});
+  const StockfishPanel({required this.position, this.onUseLine, super.key});
   final chess.Position position;
+  final void Function(String fen, List<String> moves)? onUseLine;
   @override
   State<StockfishPanel> createState() => _StockfishPanelState();
 }
@@ -110,6 +111,7 @@ class _StockfishPanelState extends State<StockfishPanel> {
   String _status = 'Analiza la posición actual con Stockfish.';
   String? _evaluation;
   String? _principal;
+  List<String> _principalUci = [];
   bool _started = false;
   bool _searchSent = false;
   bool _settingsReady = false;
@@ -156,12 +158,14 @@ class _StockfishPanelState extends State<StockfishPanel> {
       final moves = line.split(' pv ').last.trim().split(RegExp(r'\s+'));
       var position = widget.position;
       final sans = <String>[];
+      final validMoves = <String>[];
       for (final uci in moves) {
         try {
           final move = chess.NormalMove.fromUci(uci);
           if (!position.isLegal(move)) break;
           final (next, san) = position.makeSan(move);
           sans.add(san);
+          validMoves.add(uci);
           position = next;
         } catch (_) { break; }
       }
@@ -171,7 +175,10 @@ class _StockfishPanelState extends State<StockfishPanel> {
           _evaluation = score.group(1) == 'mate' ? 'Mate en $value' :
               'Evaluación: ${(value / 100).toStringAsFixed(2)}';
         }
-        if (sans.isNotEmpty) _principal = sans.join(' ');
+        if (sans.isNotEmpty) {
+          _principal = sans.join(' ');
+          _principalUci = validMoves;
+        }
       });
     } else if (line.startsWith('bestmove')) {
       setState(() => _status = 'Análisis terminado');
@@ -196,6 +203,10 @@ class _StockfishPanelState extends State<StockfishPanel> {
       Text(_status),
       if (_evaluation != null) Text('$_evaluation · desde el turno actual'),
       if (_principal != null) ...[const SizedBox(height: 8), Text('Línea principal: $_principal')],
+      if (widget.onUseLine != null && _principalUci.isNotEmpty)
+        Align(alignment: AlignmentDirectional.centerStart, child: OutlinedButton.icon(
+          onPressed: () => widget.onUseLine!(widget.position.fen, List.of(_principalUci)),
+          icon: const Icon(Icons.playlist_add), label: const Text('Añadir línea al repertorio'))),
       if (!_started) ...[const SizedBox(height: 8), Align(alignment: Alignment.centerLeft,
         child: FilledButton.icon(onPressed: _start, icon: const Icon(Icons.play_arrow),
           label: const Text('Analizar posición')))],

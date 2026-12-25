@@ -3,6 +3,26 @@ import 'package:dartchess/dartchess.dart' as chess;
 /// Ignore move counters but retain turn, castling rights and en-passant state.
 String positionKey(String fen) => fen.trim().split(RegExp(r'\s+')).take(4).join(' ');
 
+/// Checks FEN syntax used by the search (not whether the position is legal).
+bool isSearchFen(String fen) {
+  final fields = fen.trim().split(RegExp(r'\s+'));
+  if (fields.length != 4 && fields.length != 6) return false;
+  final ranks = fields[0].split('/');
+  if (ranks.length != 8) return false;
+  for (final rank in ranks) {
+    if (!RegExp(r'^[prnbqkPRNBQK1-8]+$').hasMatch(rank)) return false;
+    var squares = 0;
+    for (final char in rank.split('')) { squares += int.tryParse(char) ?? 1; }
+    if (squares != 8) return false;
+  }
+  if (fields[1] != 'w' && fields[1] != 'b') return false;
+  if (!RegExp(r'^(-|K?Q?k?q?)$').hasMatch(fields[2]) || fields[2].isEmpty) return false;
+  if (!RegExp(r'^(-|[a-h][36])$').hasMatch(fields[3])) return false;
+  if (fields.length == 6 && (int.tryParse(fields[4]) == null || int.tryParse(fields[5]) == null ||
+      int.parse(fields[4]) < 0 || int.parse(fields[5]) < 1)) return false;
+  return true;
+}
+
 /// Sendable input/output for Flutter's compute(). Searches all legal PGN branches.
 /// Each game contributes at most once to each continuation and result total.
 Map<String, Object> searchPosition(Map<String, Object> input) {
