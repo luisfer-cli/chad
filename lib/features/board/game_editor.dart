@@ -2,6 +2,7 @@ import 'package:dartchess/dartchess.dart' as chess;
 import 'package:flutter/material.dart';
 
 import '../../models/board_annotations.dart';
+import '../../services/position_search.dart';
 import 'annotation_list.dart';
 import 'chess_board.dart';
 
@@ -19,11 +20,12 @@ class _Node {
 
 /// Navigates the complete PGN tree and optionally adds legal continuations.
 class GameEditor extends StatefulWidget {
-  const GameEditor({required this.onChanged, this.initialPgn, this.readOnly = false,
+  const GameEditor({required this.onChanged, this.initialPgn, this.initialFen, this.readOnly = false,
     this.onPositionChanged, super.key});
   final ValueChanged<String> onChanged;
   final ValueChanged<chess.Position>? onPositionChanged;
   final String? initialPgn;
+  final String? initialFen;
   final bool readOnly;
 
   @override
@@ -56,6 +58,18 @@ class _GameEditorState extends State<GameEditor> {
       _invalid = true;
     }
     _current = _root;
+    final fen = widget.initialFen;
+    if (fen != null) {
+      final pending = <_Node>[_root];
+      while (pending.isNotEmpty) {
+        final node = pending.removeLast();
+        if (positionKey(node.position.fen) == positionKey(fen)) { _current = node; break; }
+        pending.addAll(node.children.reversed);
+      }
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) widget.onPositionChanged?.call(_current.position);
+      });
+    }
   }
 
   void _loadChildren(_Node parent) {

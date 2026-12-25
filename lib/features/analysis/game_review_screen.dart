@@ -13,8 +13,9 @@ import 'practice_screen.dart';
 import 'full_game_analysis_screen.dart';
 
 class GameReviewScreen extends StatefulWidget {
-  const GameReviewScreen({required this.game, super.key});
+  const GameReviewScreen({required this.game, this.initialFen, super.key});
   final PgnGame game;
+  final String? initialFen;
 
   @override
   State<GameReviewScreen> createState() => _GameReviewScreenState();
@@ -67,7 +68,7 @@ class _GameReviewScreenState extends State<GameReviewScreen> {
       Text('${widget.game.event} · ${widget.game.result}'),
       const SizedBox(height: 16),
       Card(child: Padding(padding: const EdgeInsets.all(16), child: GameEditor(
-        initialPgn: widget.game.raw, readOnly: true, onChanged: (_) {},
+        initialPgn: widget.game.raw, initialFen: widget.initialFen, readOnly: true, onChanged: (_) {},
         onPositionChanged: (position) => setState(() => _position = position),
       ))),
       const SizedBox(height: 16),

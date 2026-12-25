@@ -84,6 +84,20 @@ void main() {
     expect(changed, contains('comentario'));
   });
 
+  testWidgets('abre una coincidencia en una variante', (tester) async {
+    final initial = chess.Chess.initial;
+    final e4 = initial.play(initial.parseSan('e4')!);
+    final c5 = e4.play(e4.parseSan('c5')!);
+    chess.Position? current;
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: SingleChildScrollView(
+      child: GameEditor(initialPgn: pgn, initialFen: c5.fen, readOnly: true,
+        onChanged: (_) {}, onPositionChanged: (position) => current = position),
+    ))));
+    await tester.pump();
+    expect(current?.fen, c5.fen);
+    expect(find.text('1... c5'), findsOneWidget);
+  });
+
   testWidgets('la navegación no modifica el PGN', (tester) async {
     String? changed;
     await tester.pumpWidget(MaterialApp(home: Scaffold(body: SingleChildScrollView(

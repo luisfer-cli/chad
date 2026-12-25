@@ -462,7 +462,7 @@ class _GameListScreenState extends State<GameListScreen> {
                     ],
                   ),
                   onTap: () => Navigator.of(context).push(MaterialPageRoute(
-                    builder: (_) => GameReviewScreen(game: game),
+                    builder: (_) => GameReviewScreen(game: game, initialFen: widget.positionFilter),
                   )),
                 );
               },
