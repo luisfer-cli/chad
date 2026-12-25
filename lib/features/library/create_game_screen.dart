@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../models/pgn_database.dart';
+import '../board/game_editor.dart';
 
 class CreateGameScreen extends StatefulWidget {
   const CreateGameScreen({this.game, super.key});
@@ -28,7 +29,7 @@ class _CreateGameScreenState extends State<CreateGameScreen> {
       _black.text = game.black;
       _event.text = game.event;
       _date.text = game.tags['Date'] ?? '';
-      _moves.text = game.moves.replaceFirst(RegExp(r'\\s+(1-0|0-1|1/2-1/2|\\*)$'), '');
+      _moves.text = game.raw.replaceAll(RegExp(r'^\[.*\]\s*$', multiLine: true), '').trim().replaceFirst(RegExp(r'\s+(1-0|0-1|1/2-1/2|\*)\s*$'), '');
       _result = ['*', '1-0', '0-1', '1/2-1/2'].contains(game.result) ? game.result : '*';
     }
   }
@@ -63,10 +64,14 @@ class _CreateGameScreenState extends State<CreateGameScreen> {
               onChanged: (value) { if (value != null) setState(() => _result = value); },
             ),
             const SizedBox(height: 12),
-            TextFormField(controller: _moves, minLines: 5, maxLines: 12,
-                decoration: const InputDecoration(
-                  labelText: 'Jugadas en notación SAN (opcional)',
-                  hintText: '1. e4 e5 2. Cf3', border: OutlineInputBorder()),),
+            Text('Tablero y variantes', style: Theme.of(context).textTheme.titleLarge),
+            const SizedBox(height: 8),
+            if (widget.game != null) const Text(
+              'Al añadir jugadas se normaliza el PGN; revisa las anotaciones especiales antes de guardar.'),
+            Card(child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: GameEditor(initialPgn: widget.game?.raw, onChanged: (moves) => _moves.text = moves),
+            )),
             const SizedBox(height: 20),
             FilledButton.icon(
               onPressed: () {

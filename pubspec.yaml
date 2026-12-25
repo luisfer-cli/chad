@@ -13,6 +13,7 @@ dependencies:
   path_provider: ^2.1.5
   shared_preferences: ^2.3.3
   dartchess: ^0.15.1
+  font_awesome_flutter: ^10.8.0
   stockfish_chess_engine: ^0.8.2
 
 dev_dependencies:

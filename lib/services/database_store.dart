@@ -76,8 +76,16 @@ class DatabaseStore {
     required String result,
     required String moves,
   }) async {
-    final replacement = _gamePgn(white: white, black: black, event: event,
+    final generated = _gamePgn(white: white, black: black, event: event,
         date: date, result: result, moves: moves);
+    // Keep imported metadata (including FEN, SetUp and Variant) verbatim.
+    const replacedTags = {'Event', 'Site', 'Date', 'Round', 'White', 'Black', 'Result'};
+    final extraTags = RegExp(r'^\[(\w+)\s+".*"\]\s*$', multiLine: true)
+        .allMatches(oldGame.raw)
+        .where((match) => !replacedTags.contains(match.group(1)))
+        .map((match) => match.group(0)!.trim())
+        .join('\n');
+    final replacement = extraTags.isEmpty ? generated : generated.replaceFirst('\n\n', '\n$extraTags\n\n');
     final games = database.games.map((game) => game.raw == oldGame.raw
         ? PgnGame.parseAll(replacement).single : game).toList();
     final file = File(database.path);
