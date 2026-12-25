@@ -82,7 +82,7 @@ class _RepertoireEditorScreenState extends State<RepertoireEditorScreen> {
           onPgnChanged: (pgn) {
             setState(() { _pgn = pgn; _dirty = true; });
           }),
-        if (_position != null) StockfishPanel(key: ValueKey(_position!.fen), position: _position!,
+        if (_position != null) StockfishPanel(position: _position!,
           onUseLine: (fen, moves) {
             final added = _editor.addEngineLine(fen, moves);
             ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(added

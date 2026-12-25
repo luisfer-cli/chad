@@ -35,8 +35,8 @@ void main() {
       child: GameEditor(initialPgn: pgn, readOnly: true, onChanged: (_) {},
         onPositionChanged: (position) => selected = position),
     ))));
-    await tester.ensureVisible(find.text('Ver árbol completo'));
-    await tester.tap(find.text('Ver árbol completo'));
+    await tester.ensureVisible(find.text('Ver variantes'));
+    await tester.tap(find.text('Ver variantes'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('1... c5'));
     await tester.pumpAndSettle();
@@ -62,7 +62,7 @@ void main() {
     await tester.pumpWidget(MaterialApp(home: Scaffold(body: SingleChildScrollView(
       child: GameEditor(onChanged: (value) => changed = value),
     ))));
-    await tester.tap(find.text('Casilla'));
+    await tester.tap(find.byTooltip('Marcar casilla'));
     await tester.pumpAndSettle();
     final square = find.bySemanticsLabel('e4, vacía');
     await tester.ensureVisible(square);
@@ -84,7 +84,7 @@ void main() {
     ))));
     await tester.tap(find.text('1. e4'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Flecha'));
+    await tester.tap(find.byTooltip('Dibujar flecha'));
     await tester.pumpAndSettle();
     await tester.tap(find.bySemanticsLabel('e2, vacía'));
     await tester.tap(find.bySemanticsLabel('e4, peón blanco'));
@@ -171,7 +171,9 @@ void main() {
     await tester.ensureVisible(find.text('1... c5'));
     await tester.tap(find.text('1... c5'));
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('Eliminar variante'));
+    await tester.ensureVisible(find.byTooltip('Opciones de la jugada'));
+    await tester.tap(find.byTooltip('Opciones de la jugada'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Eliminar variante'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Eliminar'));
@@ -203,6 +205,34 @@ void main() {
     expect(controller.addEngineLine(fen, ['g1f3', 'e2e4']), isFalse);
     expect(changed, before);
     expect(controller.addEngineLine('$fen ', ['d2d4']), isFalse);
+  });
+
+  testWidgets('los extremos navegan hasta el inicio y el final de la línea', (tester) async {
+    chess.Position? current;
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: SingleChildScrollView(
+      child: GameEditor(initialPgn: pgn, readOnly: true, onChanged: (_) {},
+        onPositionChanged: (position) => current = position),
+    ))));
+    await tester.ensureVisible(find.byTooltip('Ir al final de la línea'));
+    await tester.tap(find.byTooltip('Ir al final de la línea'));
+    await tester.pumpAndSettle();
+    expect(current!.board.pieceAt(chess.Square.parse('f3')!), isNotNull);
+    await tester.tap(find.byTooltip('Ir al inicio'));
+    await tester.pumpAndSettle();
+    expect(current!.fen, chess.Chess.initial.fen);
+  });
+
+  testWidgets('una pulsación larga abre acciones de la jugada', (tester) async {
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: SingleChildScrollView(
+      child: GameEditor(initialPgn: pgn, onChanged: (_) {}),
+    ))));
+    await tester.ensureVisible(find.text('1. e4'));
+    await tester.tap(find.text('1. e4'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('1. e4'));
+    await tester.longPress(find.text('1. e4'));
+    await tester.pumpAndSettle();
+    expect(find.text('Eliminar variante'), findsOneWidget);
   });
 
   testWidgets('la navegación no modifica el PGN', (tester) async {

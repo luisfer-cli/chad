@@ -93,16 +93,18 @@ class _FreeBoardScreenState extends State<FreeBoardScreen> {
       onChanged: (moves) => setState(() { _moves = moves; _dirty = true; }),
       onPositionChanged: (position) => setState(() => _position = position),
     ))),
-    Wrap(spacing: 8, children: [
-      OutlinedButton.icon(onPressed: _saving ? null : _newBoard,
-        icon: const Icon(Icons.restart_alt), label: const Text('Nueva posición')),
-      FilledButton.icon(onPressed: _moves.isEmpty || _saving ? null : _saveGame,
-        icon: const Icon(Icons.save_outlined), label: Text(_saving ? 'Guardando…' : 'Guardar partida')),
-      if (widget.onSearchPosition != null) OutlinedButton.icon(
+    Wrap(alignment: WrapAlignment.center, children: [
+      IconButton(tooltip: 'Nueva posición', onPressed: _saving ? null : _newBoard,
+        icon: const Icon(Icons.restart_alt)),
+      IconButton(tooltip: _saving ? 'Guardando…' : 'Guardar partida',
+        onPressed: _moves.isEmpty || _saving ? null : _saveGame,
+        icon: const Icon(Icons.save_outlined)),
+      if (widget.onSearchPosition != null) IconButton(
+        tooltip: 'Buscar posición en biblioteca',
         onPressed: () => widget.onSearchPosition!(_position.fen),
-        icon: const Icon(Icons.search), label: const Text('Buscar posición en biblioteca')),
+        icon: const Icon(Icons.search)),
     ]),
     const SizedBox(height: 8),
-    StockfishPanel(key: ValueKey(_position.fen), position: _position),
+    StockfishPanel(position: _position),
   ]);
 }

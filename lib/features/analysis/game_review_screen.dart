@@ -72,21 +72,21 @@ class _GameReviewScreenState extends State<GameReviewScreen> {
         onPositionChanged: (position) => setState(() => _position = position),
       ))),
       const SizedBox(height: 16),
-      Wrap(spacing: 8, children: [
-        OutlinedButton.icon(onPressed: () => Navigator.of(context).push(MaterialPageRoute(
+      Wrap(alignment: WrapAlignment.center, children: [
+        IconButton(tooltip: 'Practicar línea principal', onPressed: () => Navigator.of(context).push(MaterialPageRoute(
           builder: (_) => PracticeScreen(game: widget.game))),
-          icon: const Icon(Icons.school_outlined), label: const Text('Practicar línea principal')),
-        OutlinedButton.icon(onPressed: () => Navigator.of(context).push(MaterialPageRoute(
+          icon: const Icon(Icons.school_outlined)),
+        IconButton(tooltip: 'Analizar partida completa', onPressed: () => Navigator.of(context).push(MaterialPageRoute(
           builder: (_) => FullGameAnalysisScreen(game: widget.game))),
-          icon: const Icon(Icons.analytics_outlined), label: const Text('Analizar partida completa')),
+          icon: const Icon(Icons.analytics_outlined)),
         PopupMenuButton<String>(tooltip: 'Añadir al repertorio', onSelected: _addRepertoire,
-          itemBuilder: (_) => const [
+          icon: const Icon(Icons.playlist_add), itemBuilder: (_) => const [
             PopupMenuItem(value: 'white', child: Text('Repertorio de blancas')),
             PopupMenuItem(value: 'black', child: Text('Repertorio de negras')),
-          ], child: const Padding(padding: EdgeInsets.all(12), child: Text('Añadir al repertorio'))),
+          ]),
       ]),
       const SizedBox(height: 16),
-      if (_position != null) StockfishPanel(key: ValueKey(_position!.fen), position: _position!),
+      if (_position != null) StockfishPanel(position: _position!),
       const SizedBox(height: 16),
       TextField(controller: _noteController, minLines: 2, maxLines: 4,
         decoration: const InputDecoration(labelText: 'Anotación de esta revisión', border: OutlineInputBorder())),
@@ -96,7 +96,7 @@ class _GameReviewScreenState extends State<GameReviewScreen> {
   );
 }
 
-/// On-demand engine analysis for a single position. A new key disposes the old search.
+/// Analyses the current position whenever the engine is enabled.
 class StockfishPanel extends StatefulWidget {
   const StockfishPanel({required this.position, this.onUseLine, super.key});
   final chess.Position position;
@@ -112,13 +112,72 @@ class _StockfishPanelState extends State<StockfishPanel> {
   String? _evaluation;
   String? _principal;
   List<String> _principalUci = [];
-  bool _started = false;
+  bool _enabled = false;
+  bool _preferenceLoaded = false;
+  int _generation = 0;
   bool _searchSent = false;
   bool _settingsReady = false;
   int _seconds = 3;
 
+  @override
+  void initState() {
+    super.initState();
+    _loadPreference();
+  }
+
+  Future<void> _loadPreference() async {
+    final prefs = await SharedPreferences.getInstance();
+    if (!mounted) return;
+    setState(() {
+      _enabled = prefs.getBool('stockfish_enabled') ?? false;
+      _preferenceLoaded = true;
+    });
+    if (_enabled) _start();
+  }
+
+  void _stop() {
+    _generation++;
+    _engine?.state.removeListener(_onEngineState);
+    _output?.cancel();
+    _output = null;
+    _engine?.dispose();
+    _engine = null;
+    _searchSent = false;
+    _settingsReady = false;
+  }
+
+  Future<void> _setEnabled(bool value) async {
+    setState(() {
+      _enabled = value;
+      _evaluation = null;
+      _principal = null;
+      _principalUci = [];
+      _status = value ? 'Iniciando motor…' : 'Motor desactivado';
+    });
+    if (value) {
+      _start();
+    } else {
+      _stop();
+    }
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('stockfish_enabled', value);
+  }
+
+  @override
+  void didUpdateWidget(covariant StockfishPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.position.fen != widget.position.fen && _enabled) {
+      _stop();
+      _evaluation = null;
+      _principal = null;
+      _principalUci = [];
+      _start();
+    }
+  }
+
   Future<void> _start() async {
-    setState(() { _started = true; _status = 'Iniciando motor…'; });
+    final generation = ++_generation;
+    _status = 'Iniciando motor…';
     try {
       final engine = Stockfish();
       _engine = engine;
@@ -127,12 +186,12 @@ class _StockfishPanelState extends State<StockfishPanel> {
       });
       engine.state.addListener(_onEngineState);
       final prefs = await SharedPreferences.getInstance();
-      if (!mounted) return;
+      if (!mounted || generation != _generation) return;
       _seconds = prefs.getInt('analysis_seconds') ?? 3;
       _settingsReady = true;
       _onEngineState();
     } catch (_) {
-      if (mounted) setState(() => _status = 'No se pudo iniciar Stockfish en este dispositivo.');
+      if (mounted && generation == _generation) setState(() => _status = 'No se pudo iniciar Stockfish en este dispositivo.');
     }
   }
 
@@ -187,9 +246,7 @@ class _StockfishPanelState extends State<StockfishPanel> {
 
   @override
   void dispose() {
-    _engine?.state.removeListener(_onEngineState);
-    _output?.cancel();
-    _engine?.dispose();
+    _stop();
     super.dispose();
   }
 
@@ -197,19 +254,19 @@ class _StockfishPanelState extends State<StockfishPanel> {
   Widget build(BuildContext context) => Card(child: Padding(
     padding: const EdgeInsets.all(16),
     child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Row(children: [const Icon(Icons.psychology_alt_outlined), const SizedBox(width: 8),
-        Text('Motor Stockfish', style: Theme.of(context).textTheme.titleMedium)]),
-      const SizedBox(height: 8),
-      Text(_status),
+      SwitchListTile(
+        contentPadding: EdgeInsets.zero,
+        title: const Text('Stockfish'),
+        subtitle: Text(_enabled ? _status : 'Desactivado'),
+        value: _enabled,
+        onChanged: _preferenceLoaded ? _setEnabled : null,
+      ),
       if (_evaluation != null) Text('$_evaluation · desde el turno actual'),
       if (_principal != null) ...[const SizedBox(height: 8), Text('Línea principal: $_principal')],
       if (widget.onUseLine != null && _principalUci.isNotEmpty)
         Align(alignment: AlignmentDirectional.centerStart, child: OutlinedButton.icon(
           onPressed: () => widget.onUseLine!(widget.position.fen, List.of(_principalUci)),
           icon: const Icon(Icons.playlist_add), label: const Text('Añadir línea al repertorio'))),
-      if (!_started) ...[const SizedBox(height: 8), Align(alignment: Alignment.centerLeft,
-        child: FilledButton.icon(onPressed: _start, icon: const Icon(Icons.play_arrow),
-          label: const Text('Analizar posición')))],
     ]),
   ));
 }

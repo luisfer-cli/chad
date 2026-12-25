@@ -215,13 +215,12 @@ class _GameEditorState extends State<GameEditor> {
     _notifyChanged();
   }
 
-  Future<void> _deleteBranch() async {
-    final node = _current;
+  Future<void> _deleteBranch(_Node node) async {
     final parent = node.parent;
     if (parent == null) return;
     final confirmed = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
       title: const Text('Eliminar variante'),
-      content: Text('Se eliminará ${_moveText(node)} y todas sus continuaciones. Guarda el repertorio para confirmar el cambio.'),
+      content: Text('Se eliminará ${_moveText(node)} y todas sus continuaciones.'),
       actions: [
         TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancelar')),
         FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Eliminar')),
@@ -238,8 +237,7 @@ class _GameEditorState extends State<GameEditor> {
     _notifyChanged();
   }
 
-  void _promoteBranch() {
-    final node = _current;
+  void _promoteBranch(_Node node) {
     final parent = node.parent;
     if (parent == null || parent.children.first == node) return;
     setState(() {
@@ -250,6 +248,30 @@ class _GameEditorState extends State<GameEditor> {
       parent.pgn.children.insert(0, pgn);
     });
     _notifyChanged();
+  }
+
+  Future<void> _moveActions(_Node node) async {
+    final action = await showModalBottomSheet<String>(context: context, builder: (context) => SafeArea(
+      child: Column(mainAxisSize: MainAxisSize.min, children: [
+        ListTile(title: Text(_moveText(node))),
+        if (node.parent!.children.first != node)
+          ListTile(leading: const Icon(Icons.vertical_align_top), title: const Text('Hacer principal'),
+            onTap: () => Navigator.pop(context, 'promote')),
+        ListTile(leading: const Icon(Icons.delete_outline), title: const Text('Eliminar variante'),
+          onTap: () => Navigator.pop(context, 'delete')),
+      ]),
+    ));
+    if (!mounted) return;
+    if (action == 'promote') _promoteBranch(node);
+    if (action == 'delete') await _deleteBranch(node);
+  }
+
+  void _goLast() {
+    var node = _current;
+    while (node.children.isNotEmpty) {
+      node = node.children.first;
+    }
+    _go(node);
   }
 
   void _toggleShape(chess.PgnCommentShape shape) {
@@ -341,11 +363,20 @@ class _GameEditorState extends State<GameEditor> {
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       if (_invalid) const Padding(padding: EdgeInsets.only(bottom: 8), child: Text(
         'No se pudo interpretar toda la partida. El tablero es de solo lectura para proteger el PGN original.')),
-      Wrap(spacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+      Wrap(alignment: WrapAlignment.center, crossAxisAlignment: WrapCrossAlignment.center, children: [
         if (!widget.readOnly && !_invalid)
-          for (final option in [(_BoardTool.move, 'Mover'), (_BoardTool.arrow, 'Flecha'), (_BoardTool.square, 'Casilla')])
-            ChoiceChip(label: Text(option.$2), selected: _tool == option.$1,
-              onSelected: (_) => setState(() { _tool = option.$1; _selected = null; })),
+          for (final option in [
+            (_BoardTool.move, 'Mover piezas', Icons.touch_app_outlined),
+            (_BoardTool.arrow, 'Dibujar flecha', Icons.north_east),
+            (_BoardTool.square, 'Marcar casilla', Icons.crop_square),
+          ])
+            IconButton(
+              tooltip: option.$2,
+              isSelected: _tool == option.$1,
+              onPressed: () => setState(() { _tool = option.$1; _selected = null; }),
+              icon: Icon(option.$3),
+              selectedIcon: Icon(option.$3, color: Theme.of(context).colorScheme.primary),
+            ),
         IconButton(tooltip: 'Girar tablero', onPressed: () => setState(() => _flipped = !_flipped),
           icon: const Icon(Icons.rotate_90_degrees_ccw)),
       ]),
@@ -365,6 +396,22 @@ class _GameEditorState extends State<GameEditor> {
       ChessBoard(position: _current.position, flipped: _flipped, selected: _selected,
         shapes: shapes, legalTargets: legalTargets,
         onSquare: widget.readOnly || _invalid ? null : _tap),
+      Wrap(alignment: WrapAlignment.center, crossAxisAlignment: WrapCrossAlignment.center, children: [
+        IconButton(tooltip: 'Ir al inicio', onPressed: _current.parent == null ? null : () => _go(_root),
+          icon: const Icon(Icons.first_page)),
+        IconButton(tooltip: 'Anterior', onPressed: _current.parent == null ? null : () => _go(_current.parent!),
+          icon: const Icon(Icons.chevron_left)),
+        Semantics(label: _current.position.turn == chess.Side.white ? 'Juegan blancas' : 'Juegan negras',
+          child: Container(width: 16, height: 16, margin: const EdgeInsets.symmetric(horizontal: 8),
+            decoration: BoxDecoration(shape: BoxShape.circle,
+              color: _current.position.turn == chess.Side.white ? Colors.white : Colors.black,
+              border: Border.all(color: Theme.of(context).colorScheme.outline))),
+        ),
+        IconButton(tooltip: 'Siguiente', onPressed: _current.children.isEmpty ? null : () => _go(_current.children.first),
+          icon: const Icon(Icons.chevron_right)),
+        IconButton(tooltip: 'Ir al final de la línea', onPressed: _current.children.isEmpty ? null : _goLast,
+          icon: const Icon(Icons.last_page)),
+      ]),
       if (shapes.isNotEmpty) AnnotationList(shapes: shapes,
         onRemove: widget.readOnly || _invalid ? null : _toggleShape),
       for (var i = 0; i < _comments.length; i++)
@@ -377,28 +424,25 @@ class _GameEditorState extends State<GameEditor> {
       if (!widget.readOnly && !_invalid) Align(alignment: AlignmentDirectional.centerStart,
         child: TextButton.icon(onPressed: _addComment, icon: const Icon(Icons.comment_outlined),
           label: const Text('Añadir comentario'))),
-      Wrap(spacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
-        IconButton(tooltip: 'Anterior', onPressed: _current.parent == null ? null : () => _go(_current.parent!),
-          icon: const Icon(Icons.chevron_left)),
-        IconButton(tooltip: 'Siguiente', onPressed: _current.children.isEmpty ? null : () => _go(_current.children.first),
-          icon: const Icon(Icons.chevron_right)),
-        Text('${_current.position.turn == chess.Side.white ? 'Turno de blancas' : 'Turno de negras'} · ${_current.ply} medias jugadas'),
-      ]),
-      if (!widget.readOnly && !_invalid && _current.parent != null)
-        Wrap(spacing: 8, children: [
-          TextButton.icon(onPressed: _current.parent!.children.first == _current ? null : _promoteBranch,
-            icon: const Icon(Icons.vertical_align_top), label: const Text('Hacer principal')),
-          TextButton.icon(onPressed: _deleteBranch, icon: const Icon(Icons.delete_outline),
-            label: const Text('Eliminar variante')),
-        ]),
-      Text('Recorrido', style: Theme.of(context).textTheme.titleMedium),
+
+      const SizedBox(height: 8),
+      Text('Jugadas', style: Theme.of(context).textTheme.titleMedium),
       if (_root.children.isNotEmpty) Align(alignment: AlignmentDirectional.centerStart,
         child: TextButton.icon(onPressed: _openTree, icon: const Icon(Icons.account_tree_outlined),
-          label: const Text('Ver árbol completo'))),
+          label: const Text('Ver variantes'))),
       Wrap(spacing: 4, children: [
-        ActionChip(label: const Text('Inicio'), onPressed: () => _go(_root)),
-        for (final node in path) ActionChip(label: Text(_moveText(node)), onPressed: () => _go(node)),
+        ChoiceChip(label: const Text('Inicio'), selected: identical(_current, _root),
+          onSelected: (_) => _go(_root)),
+        for (final node in path) _PathMove(
+          label: _moveText(node), selected: identical(_current, node),
+          onTap: () => _go(node),
+          onLongPress: widget.readOnly || _invalid ? null : () => _moveActions(node),
+        ),
       ]),
+      if (!widget.readOnly && !_invalid && _current.parent != null)
+        Align(alignment: AlignmentDirectional.centerStart, child: IconButton(
+          tooltip: 'Opciones de la jugada', onPressed: () => _moveActions(_current),
+          icon: const Icon(Icons.more_horiz))),
       if (_current.children.isNotEmpty) ...[
         Text('Continuaciones', style: Theme.of(context).textTheme.titleMedium),
         Wrap(spacing: 4, children: [
@@ -409,6 +453,29 @@ class _GameEditorState extends State<GameEditor> {
   }
 }
 
+class _PathMove extends StatelessWidget {
+  const _PathMove({required this.label, required this.selected, required this.onTap, this.onLongPress});
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+  final VoidCallback? onLongPress;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    button: true, selected: selected, label: label,
+    hint: onLongPress == null ? null : 'Mantén pulsado para ver opciones',
+    child: InkWell(
+      onTap: onTap, onLongPress: onLongPress,
+      borderRadius: BorderRadius.circular(20),
+      child: ExcludeSemantics(child: Chip(
+        label: Text(label),
+        backgroundColor: selected ? Theme.of(context).colorScheme.secondaryContainer : null,
+        side: selected ? BorderSide(color: Theme.of(context).colorScheme.primary) : null,
+      )),
+    ),
+  );
+}
+
 class _MoveTreeScreen extends StatelessWidget {
   const _MoveTreeScreen({required this.root, required this.current, required this.moveText});
   final _Node root;
@@ -417,28 +484,43 @@ class _MoveTreeScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final rows = <(_Node, int)>[];
-    final pending = <(_Node, int)>[(root, 0)];
-    while (pending.isNotEmpty) {
-      final row = pending.removeLast();
-      rows.add(row);
-      for (final child in row.$1.children.reversed) {
-        pending.add((child, row.$2 + 1));
+    final rows = <(_Node, _Node?, int)>[];
+    void appendLine(_Node first, int depth) {
+      _Node? node = first;
+      while (node != null) {
+        final move = node;
+        final isWhite = move.parent!.position.turn == chess.Side.white;
+        final black = isWhite && move.children.isNotEmpty ? move.children.first : null;
+        rows.add((move, black, depth));
+        // Alternatives belong to the same parent as the move they replace.
+        for (final alternative in move.parent!.children.skip(1)) {
+          if (identical(move, move.parent!.children.first)) appendLine(alternative, depth + 1);
+        }
+        if (black != null) {
+          for (final alternative in move.children.skip(1)) {
+            appendLine(alternative, depth + 1);
+          }
+        }
+        final last = black ?? move;
+        node = last.children.isEmpty ? null : last.children.first;
       }
     }
+    if (root.children.isNotEmpty) appendLine(root.children.first, 0);
     return Scaffold(
       appBar: AppBar(title: const Text('Árbol de jugadas')),
-      body: ListView.builder(itemCount: rows.length, itemBuilder: (context, index) {
-        final (node, depth) = rows[index];
+      body: ListView.builder(itemCount: rows.length + 1, itemBuilder: (context, index) {
+        if (index == 0) return ListTile(title: const Text('Inicio'), selected: identical(root, current),
+          onTap: () => Navigator.pop(context, root));
+        final (first, second, depth) = rows[index - 1];
         return Padding(
           padding: EdgeInsetsDirectional.only(start: (depth.clamp(0, 4) * 16).toDouble()),
-          child: ListTile(
-            title: Text(node.parent == null ? 'Inicio' : moveText(node)),
-            subtitle: depth > 4 ? Text('Nivel $depth') : null,
-            selected: identical(node, current),
-            trailing: identical(node, current) ? const Icon(Icons.check, semanticLabel: 'Posición actual') : null,
-            onTap: () => Navigator.pop(context, node),
-          ),
+          child: Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: [
+            if (depth > 0) Icon(Icons.subdirectory_arrow_right, semanticLabel: 'Variante nivel $depth'),
+            TextButton(onPressed: () => Navigator.pop(context, first),
+              child: Text('${moveText(first)}${identical(first, current) ? ' ✓' : ''}')),
+            if (second != null) TextButton(onPressed: () => Navigator.pop(context, second),
+              child: Text('${second.san}${identical(second, current) ? ' ✓' : ''}')),
+          ]),
         );
       }),
     );
