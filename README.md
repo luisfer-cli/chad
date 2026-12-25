@@ -4,7 +4,7 @@
 
 CHAD está pensado para importar, explorar, buscar, combinar y editar partidas PGN, guardar anotaciones y analizar partidas con Stockfish.
 
-> Estado: prototipo en desarrollo. Ya hay importación/creación PGN, navegación por jugadas y análisis Stockfish inicial; faltan funciones avanzadas de edición y persistencia de anotaciones.
+> Estado: prototipo en desarrollo. Las operaciones de biblioteca deben verificarse con copias de los archivos antes de usarlas con bases importantes.
 
 ## Objetivos
 
@@ -12,9 +12,17 @@ CHAD está pensado para importar, explorar, buscar, combinar y editar partidas P
 - Importar, agregar, editar, eliminar y fusionar partidas.
 - Buscar por metadatos y explorar partidas en un tablero.
 - Guardar anotaciones y exportar PGN.
-- Analizar posiciones con Stockfish integrado en Android (análisis completo por partida pendiente).
+- Analizar posiciones y líneas principales con Stockfish integrado en Android.
 - Crear bases PGN y agregar partidas con cabeceras y notación SAN.
 - Revisar partidas jugada a jugada y configurar el tiempo de análisis.
+
+## Biblioteca y limitaciones actuales
+
+- La biblioteca permite gestionar bases, seleccionar partidas y copiarlas, moverlas, exportarlas o eliminarlas en lote. Las bases eliminadas se pueden restaurar desde la papelera; los cambios sobre partidas crean copias de seguridad.
+- Los filtros pueden combinar cabeceras, fechas, Elo, secuencia SAN, material y anotaciones. Las búsquedas guardadas incluyen el orden y el filtro de posición. La búsqueda de secuencias y material recorre variantes legales.
+- Las etiquetas se guardan en la cabecera `CHADTags` del PGN; por tanto, también se incluyen al compartir o exportar la partida. Los duplicados se detectan únicamente si el PGN de las partidas es idéntico.
+- Las búsquedas se ejecutan en segundo plano y se pueden cancelar; las búsquedas recientes por posición se conservan en memoria mientras la base está abierta. **Todavía no existe un índice persistente de partidas o posiciones.** Los PGN completos se cargan en memoria, por lo que el rendimiento con bases muy grandes no está garantizado; la importación aún no ofrece progreso ni cancelación.
+- El separador de partidas del lector actual se basa en cabeceras `Event`; algunos PGN sin esa cabecera o con estructuras inusuales requieren revisión antes de editarlos.
 
 ## Compilación
 

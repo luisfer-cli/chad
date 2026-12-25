@@ -10,6 +10,7 @@ import '../../models/pgn_database.dart';
 import '../../services/repertoire_store.dart';
 import '../../services/app_settings.dart';
 import 'engine_line.dart';
+import 'engine_variation_view.dart';
 import '../board/game_editor.dart';
 import 'practice_screen.dart';
 import 'full_game_analysis_screen.dart';
@@ -269,24 +270,12 @@ class _StockfishPanelState extends State<StockfishPanel> {
           if (lines.isEmpty) Semantics(liveRegion: true, child: Text(_status)),
           for (final line in lines) ...[
             if (line.index != lines.first.index) const Divider(),
-            Wrap(spacing: 12, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
-              if (line.evaluation != null) Semantics(label: 'Evaluación desde el turno actual: ${line.evaluation}',
-                child: ExcludeSemantics(child: Chip(
-                  visualDensity: VisualDensity.compact,
-                  backgroundColor: theme.colorScheme.secondaryContainer,
-                  label: Text(line.evaluation!, style: theme.textTheme.titleSmall),
-                ))),
-              Semantics(label: 'Variante ${line.index}: ${line.san.first}',
-                child: ExcludeSemantics(child: Text(line.san.first, style: theme.textTheme.titleLarge))),
-              if (widget.onUseLine != null)
-                IconButton(tooltip: 'Añadir variante ${line.index} al repertorio',
-                  onPressed: () => widget.onUseLine!(widget.position.fen, List.of(line.uci)),
-                  icon: const Icon(Icons.playlist_add)),
-            ]),
-            if (line.san.length > 1) ...[
-              const SizedBox(height: 4),
-              Text(line.san.join(' '), style: theme.textTheme.bodyMedium),
-            ],
+            EngineVariationView(
+              key: ValueKey('${widget.position.fen}:${line.index}'),
+              line: line,
+              onUseLine: widget.onUseLine == null ? null :
+                () => widget.onUseLine!(widget.position.fen, List.of(line.uci)),
+            ),
           ],
           if (lines.isNotEmpty && (_status.startsWith('No se') || _status.startsWith('Stockfish no')))
             Semantics(liveRegion: true, child: Text(_status)),

@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:dartchess/dartchess.dart' as chess;
 import 'package:flutter/material.dart';
 
@@ -580,18 +582,33 @@ class _GameEditorState extends State<GameEditor> {
       ]
     ]);
     return LayoutBuilder(builder: (context, constraints) {
-      final wide = constraints.maxWidth >= 600 ||
-          (constraints.maxWidth >= 480 && MediaQuery.sizeOf(context).height < 600);
+      final window = MediaQuery.sizeOf(context);
+      final padding = MediaQuery.paddingOf(context);
+      // A large portrait window is still better served by a full-width board.
+      // Split only when this editor has enough horizontal room relative to height.
+      final wide = constraints.maxWidth >= 480 && constraints.maxWidth > window.height;
+      // Keep room for four 48px navigation targets and the turn indicator.
+      final boardWidth = math.min(constraints.maxWidth * 0.55,
+        math.max(224.0, math.min(window.height * 0.65, 640.0)));
+      final sidebarHeight = math.max(0.0, window.height - padding.vertical - kToolbarHeight - 32);
       return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         if (_invalid) const Padding(padding: EdgeInsets.only(bottom: 8), child: Text(
           'No se pudo interpretar toda la partida. El tablero es de solo lectura para proteger el PGN original.')),
         if (wide)
           Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Expanded(child: board),
+            SizedBox(width: boardWidth, child: board),
             const SizedBox(width: 12),
-            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [toolbar, details])),
+            Expanded(child: ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: sidebarHeight),
+              child: SingleChildScrollView(child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch, children: [toolbar, details],
+              )),
+            )),
           ])
-        else ...[toolbar, board, details],
+        else Center(child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 720),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [toolbar, board, details]),
+        )),
       ]);
     });
   }

@@ -24,7 +24,7 @@ class PgnGame {
     }
     return chunks.map((chunk) {
       final tags = <String, String>{};
-      final tagPattern = RegExp(r'^\[(\w+)\s+"(.*)"\]$', multiLine: true);
+      final tagPattern = RegExp(r'^\[(\w+)\s+"(.*)"\]\r?$', multiLine: true);
       for (final match in tagPattern.allMatches(chunk)) {
         tags[match.group(1)!] = match.group(2)!;
       }

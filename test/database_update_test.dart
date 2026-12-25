@@ -3,8 +3,146 @@ import 'dart:io';
 import 'package:chad/models/pgn_database.dart';
 import 'package:chad/services/database_store.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+class _FailingRemoveStore extends DatabaseStore {
+  @override
+  Future<PgnDatabase> removeGames(PgnDatabase database, Set<int> indexes) async => throw StateError('error simulado');
+}
 
 void main() {
+  setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  test('selección por índice conserva duplicados y copia PGN íntegros', () async {
+    final directory = await Directory.systemTemp.createTemp('chad_bulk_');
+    addTearDown(() => directory.delete(recursive: true));
+    const game = '[Event "Una"]\n[White "A"]\n[Black "B"]\n\n1. e4 {nota} *';
+    const other = '[Event "Otra"]\n[White "C"]\n[Black "D"]\n\n1. d4 *';
+    final source = File('${directory.path}/source.pgn');
+    final target = File('${directory.path}/target.pgn');
+    await source.writeAsString('; encabezado\n$game\n\n$game\n\n$other');
+    await target.writeAsString(other);
+    final from = PgnDatabase(name: 'source.pgn', path: source.path, games: PgnGame.parseAll(await source.readAsString()));
+    final to = PgnDatabase(name: 'target.pgn', path: target.path, games: PgnGame.parseAll(other));
+    final store = DatabaseStore();
+    expect(store.duplicateGroups(from).values.single, [0, 1]);
+    final copied = await store.copyGames(from, to, {1});
+    expect(copied.games, hasLength(2));
+    expect(copied.games.last.raw, game);
+    final removed = await store.removeGames(from, {0, 2});
+    expect(removed.games.single.raw, game);
+    expect(await source.readAsString(), startsWith('; encabezado\n'));
+    expect(await store.backups(removed), hasLength(1));
+  });
+
+  test('combina bases omitiendo únicamente duplicados exactos', () async {
+    final directory = await Directory.systemTemp.createTemp('chad_merge_');
+    addTearDown(() => directory.delete(recursive: true));
+    const game = '[Event "Una"]\n\n1. e4 {nota} *';
+    const different = '[Event "Una"]\n\n1. e4 {otra nota} *';
+    final target = File('${directory.path}/target.pgn');
+    final source = File('${directory.path}/source.pgn');
+    await target.writeAsString(game);
+    await source.writeAsString('$game\n\n$different');
+    final to = PgnDatabase(name: 'target', path: target.path, games: PgnGame.parseAll(game));
+    final from = PgnDatabase(name: 'source', path: source.path, games: PgnGame.parseAll(await source.readAsString()));
+    final merged = await DatabaseStore().merge(to, from, skipExactDuplicates: true);
+    expect(merged.games, hasLength(2));
+    expect(merged.games.last.raw, different);
+  });
+
+  test('etiqueta solo las partidas seleccionadas y permite deshacer sin perder PGN', () async {
+    final directory = await Directory.systemTemp.createTemp('chad_labels_');
+    addTearDown(() => directory.delete(recursive: true));
+    const game = '[Event "Una"]\r\n[White "A"]\r\n[Black "B"]\r\n\r\n1. e4 {nota} *';
+    final file = File('${directory.path}/games.pgn');
+    await file.writeAsString('$game\r\n\r\n$game');
+    final original = await file.readAsString();
+    final database = PgnDatabase(name: 'games.pgn', path: file.path, games: PgnGame.parseAll(original));
+    final store = DatabaseStore();
+    final (updated, backup) = await store.setGameLabels(database, {1}, ['Trabajo', 'Revisar']);
+    expect(updated.games, hasLength(2));
+    expect(updated.games.first.raw, database.games.first.raw);
+    expect(updated.games.last.tags['CHADTags'], 'Trabajo, Revisar');
+    expect(updated.games.last.raw, contains('{nota}'));
+    expect(await file.readAsString(), contains('[Event "Una"]\r\n[CHADTags "Trabajo, Revisar"]\r\n'));
+    final undone = await store.restoreBackup(updated, backup!);
+    expect(await file.readAsString(), original);
+    expect(undone.games.last.tags.containsKey('CHADTags'), isFalse);
+  });
+
+  test('un traslado parcial conserva la copia y notifica que debe revisarse', () async {
+    final directory = await Directory.systemTemp.createTemp('chad_move_');
+    addTearDown(() => directory.delete(recursive: true));
+    const game = '[Event "Una"]\n\n1. e4 *';
+    final source = File('${directory.path}/source.pgn');
+    final target = File('${directory.path}/target.pgn');
+    await source.writeAsString(game);
+    await target.writeAsString('');
+    final from = PgnDatabase(name: 'source', path: source.path, games: PgnGame.parseAll(game));
+    final to = PgnDatabase(name: 'target', path: target.path, games: const []);
+    await expectLater(_FailingRemoveStore().moveGames(from, to, {0}), throwsA(isA<PartialMoveException>()));
+    expect(await source.readAsString(), game);
+    expect((await target.readAsString()).trim(), game);
+  });
+
+  test('mueve bases a la papelera y permite restaurar sin sobrescribir', () async {
+    final directory = await Directory.systemTemp.createTemp('chad_trash_');
+    addTearDown(() => directory.delete(recursive: true));
+    const game = '[Event "Una"]\n\n1. e4 *';
+    final source = File('${directory.path}/base.pgn');
+    await source.writeAsString(game);
+    final database = PgnDatabase(name: 'base.pgn', path: source.path, games: PgnGame.parseAll(game));
+    final store = DatabaseStore();
+    await store.deleteDatabase(database);
+    expect(await source.exists(), isFalse);
+    final entries = await store.deletedDatabases(parentDirectory: directory.path);
+    expect(entries.single.name, 'base.pgn');
+    await source.writeAsString('otra base');
+    await expectLater(store.restoreDeletedDatabase(entries.single), throwsA(isA<FileSystemException>()));
+    expect(await source.readAsString(), 'otra base');
+    await source.delete();
+    final restored = await store.restoreDeletedDatabase(entries.single);
+    expect(await File(restored.path).readAsString(), game);
+    expect(await store.deletedDatabases(parentDirectory: directory.path), isEmpty);
+  });
+
+  test('operaciones en lote rechazan bases modificadas externamente', () async {
+    final directory = await Directory.systemTemp.createTemp('chad_bulk_stale_');
+    addTearDown(() => directory.delete(recursive: true));
+    const game = '[Event "Una"]\n\n1. e4 *';
+    final source = File('${directory.path}/source.pgn');
+    final target = File('${directory.path}/target.pgn');
+    await source.writeAsString(game);
+    await target.writeAsString(game);
+    final from = PgnDatabase(name: 'source', path: source.path, games: PgnGame.parseAll(game));
+    final to = PgnDatabase(name: 'target', path: target.path, games: PgnGame.parseAll(game));
+    await target.writeAsString('[Event "Cambio"]\n\n1. d4 *');
+    await expectLater(DatabaseStore().copyGames(from, to, {0}), throwsStateError);
+    expect(await source.readAsString(), game);
+    expect(await target.readAsString(), contains('Cambio'));
+  });
+
+  test('duplica y renombra sin reemplazar otra base y conserva respaldos', () async {
+    final directory = await Directory.systemTemp.createTemp('chad_manage_');
+    addTearDown(() => directory.delete(recursive: true));
+    const game = '[Event "Una"]\n\n1. e4 *';
+    final source = File('${directory.path}/source.pgn');
+    await source.writeAsString(game);
+    final database = PgnDatabase(name: 'source.pgn', path: source.path, games: PgnGame.parseAll(game));
+    final store = DatabaseStore();
+    final copy = await store.duplicateDatabase(database, 'copia');
+    expect(await File(copy.path).readAsString(), game);
+    await expectLater(store.renameDatabase(database, 'copia'), throwsA(isA<FileSystemException>()));
+    final edited = await store.updateGame(database, database.games.first,
+      white: 'A', black: 'B', event: 'Una', date: '2024.01.01', result: '*', moves: '1. e4');
+    final renamed = await store.renameDatabase(edited, 'renombrada');
+    expect(await File(source.path).exists(), isFalse);
+    expect(await store.backups(renamed), hasLength(1));
+    expect(renamed.games.single.white, 'A');
+    expect(await File(copy.path).readAsString(), game);
+  });
+
   test('editar y eliminar una partida duplicada no modifica las otras', () async {
     final directory = await Directory.systemTemp.createTemp('chad_test_');
     addTearDown(() => directory.delete(recursive: true));

@@ -2,20 +2,42 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show compute;
 import 'package:path_provider/path_provider.dart';
+import 'package:path/path.dart' as path;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/pgn_database.dart';
 
+class DeletedDatabase {
+  const DeletedDatabase({required this.originalPath, required this.trashPath});
+  final String originalPath;
+  final String trashPath;
+  String get name => path.basename(originalPath);
+}
+
+/// Copy succeeded but removal failed; the source was not intentionally modified.
+class PartialMoveException implements Exception {
+  const PartialMoveException(this.target);
+  final PgnDatabase target;
+}
+
 class DatabaseStore {
   static const _indexKey = 'recent_pgn_paths_v1';
 
+  Future<List<PgnGame>> _parse(String source) => compute(PgnGame.parseAll, source);
+
   /// Flush a temporary file next to the database before replacing the original.
-  Future<void> _writeAtomically(File file, String content) async {
+  Future<File?> _writeAtomically(File file, String content, {String? expectedSource}) async {
+    File? createdBackup;
+    var committed = false;
     final tempDirectory = await file.parent.createTemp('.chad-save-');
     final temporary = File('${tempDirectory.path}/pending.pgn');
     try {
       await temporary.writeAsString(content, flush: true);
+      if (expectedSource != null && (!await file.exists() || await file.readAsString() != expectedSource)) {
+        throw StateError('La base cambió durante la operación.');
+      }
       if (await file.exists()) {
         final directory = Directory('${file.parent.path}/.backups/${file.uri.pathSegments.last}');
         await directory.create(recursive: true);
@@ -23,17 +45,30 @@ class DatabaseStore {
         var backup = File('${directory.path}/$stamp.pgn');
         while (await backup.exists()) { backup = File('${directory.path}/${++stamp}.pgn'); }
         await file.copy(backup.path);
+        createdBackup = backup;
       }
       await temporary.rename(file.path);
+      committed = true;
+      return createdBackup;
     } finally {
-      if (await tempDirectory.exists()) await tempDirectory.delete(recursive: true);
+      try {
+        if (await tempDirectory.exists()) await tempDirectory.delete(recursive: true);
+      } catch (_) {
+        if (!committed) rethrow;
+      }
     }
   }
 
-  /// Resolve the exact original span and reject stale snapshots before editing.
-  Future<(String, int, int)> _gameSpan(PgnDatabase database, int index) async {
+  Future<void> _moveToUnusedPath(File source, String destination) async {
+    final target = File(destination);
+    await target.create(exclusive: true);
+    try { await source.rename(destination); } catch (_) { await target.delete(); rethrow; }
+  }
+
+  /// Reject a stale snapshot before changing the source file.
+  Future<String> _validatedSource(PgnDatabase database) async {
     final source = await File(database.path).readAsString();
-    final current = PgnGame.parseAll(source);
+    final current = await _parse(source);
     if (current.length != database.games.length) {
       throw StateError('La base cambió. Vuelve a abrirla antes de guardar.');
     }
@@ -42,6 +77,13 @@ class DatabaseStore {
         throw StateError('La base cambió. Vuelve a abrirla antes de guardar.');
       }
     }
+    return source;
+  }
+
+  /// Resolve the exact original span and reject stale snapshots before editing.
+  Future<(String, int, int)> _gameSpan(PgnDatabase database, int index) async {
+    final source = await _validatedSource(database);
+    final current = database.games;
     var cursor = 0;
     for (var i = 0; i <= index; i++) {
       final start = source.indexOf(current[i].raw, cursor);
@@ -64,7 +106,7 @@ class DatabaseStore {
       databases.add(PgnDatabase(
         name: file.uri.pathSegments.last,
         path: path,
-        games: PgnGame.parseAll(source),
+        games: await _parse(source),
       ));
     }
     return databases;
@@ -99,9 +141,9 @@ class DatabaseStore {
         date: date, result: result, moves: moves);
     final existing = await file.readAsString();
     final combined = existing.trim().isEmpty ? pgn : '$existing\n\n$pgn';
-    await _writeAtomically(file, combined);
-    return PgnDatabase(name: database.name, path: database.path,
-        games: PgnGame.parseAll(combined));
+    final games = await _parse(combined);
+    await _writeAtomically(file, combined, expectedSource: existing);
+    return PgnDatabase(name: database.name, path: database.path, games: games);
   }
 
   String _gamePgn({required String white, required String black,
@@ -137,8 +179,9 @@ class DatabaseStore {
     if (index < 0) throw StateError('La partida ya no está en la base.');
     final (source, start, end) = await _gameSpan(database, index);
     final updated = source.replaceRange(start, end, replacement);
-    await _writeAtomically(File(database.path), updated);
-    return PgnDatabase(name: database.name, path: database.path, games: PgnGame.parseAll(updated));
+    final games = await _parse(updated);
+    await _writeAtomically(File(database.path), updated, expectedSource: source);
+    return PgnDatabase(name: database.name, path: database.path, games: games);
   }
 
   Future<PgnDatabase> removeGame(PgnDatabase database, PgnGame game) async {
@@ -146,19 +189,139 @@ class DatabaseStore {
     if (index < 0) throw StateError('La partida ya no está en la base.');
     final (source, start, end) = await _gameSpan(database, index);
     final updated = source.replaceRange(start, end, '');
-    await _writeAtomically(File(database.path), updated);
-    return PgnDatabase(name: database.name, path: database.path, games: PgnGame.parseAll(updated));
+    final games = await _parse(updated);
+    await _writeAtomically(File(database.path), updated, expectedSource: source);
+    return PgnDatabase(name: database.name, path: database.path, games: games);
   }
 
-  Future<PgnDatabase> merge(PgnDatabase target, PgnDatabase source) async {
+  /// Removes selected occurrences, preserving untouched bytes and making one backup.
+  Future<PgnDatabase> removeGames(PgnDatabase database, Set<int> indexes) async =>
+      (await removeGamesWithUndo(database, indexes)).$1;
+
+  Future<(PgnDatabase, File?)> removeGamesWithUndo(PgnDatabase database, Set<int> indexes) async {
+    if (indexes.any((index) => index < 0 || index >= database.games.length)) {
+      throw RangeError('Selección de partidas inválida.');
+    }
+    final source = await _validatedSource(database);
+    if (indexes.isEmpty) return (database, null);
+    var cursor = 0;
+    final ranges = <(int, int)>[];
+    for (var i = 0; i < database.games.length; i++) {
+      final start = source.indexOf(database.games[i].raw, cursor);
+      if (start < 0) throw StateError('No se pudo localizar la partida original.');
+      final end = start + database.games[i].raw.length;
+      if (indexes.contains(i)) ranges.add((start, end));
+      cursor = end;
+    }
+    var updated = source;
+    for (final (start, end) in ranges.reversed) {
+      updated = updated.replaceRange(start, end, '');
+    }
+    final games = await _parse(updated);
+    final backup = await _writeAtomically(File(database.path), updated, expectedSource: source);
+    return (PgnDatabase(name: database.name, path: database.path, games: games), backup);
+  }
+
+  /// Labels are stored as a PGN extension tag and travel with the game.
+  Future<(PgnDatabase, File?)> setGameLabels(PgnDatabase database, Set<int> indexes, List<String> labels) async {
+    if (indexes.any((index) => index < 0 || index >= database.games.length)) {
+      throw RangeError('Selección de partidas inválida.');
+    }
+    final clean = labels.map((label) => label.trim()).where((label) => label.isNotEmpty).toSet().toList();
+    if (clean.any((label) => label.contains(RegExp(r'[\",\\\r\n]')))) {
+      throw const FormatException('Las etiquetas no pueden contener comas, comillas ni barras inversas.');
+    }
+    final source = await _validatedSource(database);
+    if (indexes.isEmpty) return (database, null);
+    final ranges = <(int, int, String)>[];
+    var cursor = 0;
+    final event = RegExp(r'^\[Event\s+"[^"\r\n]*"\][ \t]*(?=\r?$)', multiLine: true);
+    final existing = RegExp(r'^\[CHADTags\s+"[^"\r\n]*"\][ \t]*\r?\n?', multiLine: true);
+    for (var i = 0; i < database.games.length; i++) {
+      final raw = database.games[i].raw;
+      final start = source.indexOf(raw, cursor);
+      if (start < 0) throw StateError('No se pudo localizar la partida original.');
+      final end = start + raw.length;
+      if (indexes.contains(i)) {
+        final withoutTags = raw.replaceAll(existing, '');
+        final header = event.firstMatch(withoutTags);
+        if (header == null) throw const FormatException('La partida necesita una cabecera Event para etiquetarse.');
+        final newline = raw.contains('\r\n') ? '\r\n' : '\n';
+        final replacement = clean.isEmpty ? withoutTags : withoutTags.replaceRange(header.end, header.end,
+          '$newline[CHADTags "${clean.join(', ')}"]');
+        ranges.add((start, end, replacement));
+      }
+      cursor = end;
+    }
+    var updated = source;
+    for (final (start, end, replacement) in ranges.reversed) {
+      updated = updated.replaceRange(start, end, replacement);
+    }
+    final games = await _parse(updated);
+    if (games.length != database.games.length) throw StateError('No se pudo conservar la estructura del PGN.');
+    for (var i = 0; i < games.length; i++) {
+      if (!indexes.contains(i) && games[i].raw != database.games[i].raw) {
+        throw StateError('No se pudieron conservar las partidas sin seleccionar.');
+      }
+      if (indexes.contains(i) && (games[i].tags['CHADTags'] ?? '') != clean.join(', ')) {
+        throw StateError('No se pudieron leer las etiquetas guardadas.');
+      }
+    }
+    final backup = await _writeAtomically(File(database.path), updated, expectedSource: source);
+    return (PgnDatabase(name: database.name, path: database.path, games: games), backup);
+  }
+
+  /// Copies exact PGN entries without mutating the source.
+  Future<PgnDatabase> copyGames(PgnDatabase source, PgnDatabase target, Set<int> indexes) async {
+    if (source.path == target.path) throw const FormatException('Elige otra base.');
+    if (indexes.any((index) => index < 0 || index >= source.games.length)) {
+      throw RangeError('Selección de partidas inválida.');
+    }
+    await _validatedSource(source);
+    final existing = await _validatedSource(target);
+    if (indexes.isEmpty) return target;
+    final ordered = indexes.toList()..sort();
+    final addition = ordered.map((index) => source.games[index].raw).join('\n\n');
+    final combined = existing.trim().isEmpty ? addition : '$existing\n\n$addition';
+    final games = await _parse(combined);
+    await _writeAtomically(File(target.path), combined, expectedSource: existing);
+    return PgnDatabase(name: target.name, path: target.path, games: games);
+  }
+
+  /// A cross-file move copies first. A failure afterwards keeps the copy and reports it.
+  Future<(PgnDatabase, PgnDatabase)> moveGames(PgnDatabase source, PgnDatabase target, Set<int> indexes) async {
+    final copied = await copyGames(source, target, indexes);
+    try {
+      final remaining = await removeGames(source, indexes);
+      return (remaining, copied);
+    } catch (_) {
+      throw PartialMoveException(copied);
+    }
+  }
+
+  /// Groups byte-identical entries; variations or annotations are never ignored.
+  Map<String, List<int>> duplicateGroups(PgnDatabase database) {
+    final groups = <String, List<int>>{};
+    for (var i = 0; i < database.games.length; i++) {
+      (groups[database.games[i].raw] ??= []).add(i);
+    }
+    groups.removeWhere((_, indexes) => indexes.length < 2);
+    return groups;
+  }
+
+  Future<PgnDatabase> merge(PgnDatabase target, PgnDatabase source, {bool skipExactDuplicates = false}) async {
     if (target.path == source.path) throw const FormatException('No puedes combinar una base consigo misma.');
     final file = File(target.path);
-    final existing = await file.readAsString();
-    final addition = source.games.map((game) => game.raw).join('\n\n');
+    await _validatedSource(source);
+    final existing = await _validatedSource(target);
+    final seen = target.games.map((game) => game.raw).toSet();
+    final addition = source.games.where((game) => !skipExactDuplicates || seen.add(game.raw))
+        .map((game) => game.raw).join('\n\n');
     final combined = addition.trim().isEmpty ? existing :
         existing.trim().isEmpty ? addition : '$existing\n\n$addition';
-    await _writeAtomically(file, combined);
-    return PgnDatabase(name: target.name, path: target.path, games: PgnGame.parseAll(combined));
+    final games = await _parse(combined);
+    await _writeAtomically(file, combined, expectedSource: existing);
+    return PgnDatabase(name: target.name, path: target.path, games: games);
   }
 
   Future<List<File>> backups(PgnDatabase database) async {
@@ -171,15 +334,23 @@ class DatabaseStore {
   }
 
   Future<PgnDatabase> restoreBackup(PgnDatabase database, File backup) async {
+    final current = await _validatedSource(database);
     final available = await backups(database);
     if (!available.any((item) => item.path == backup.path)) throw StateError('Copia no encontrada.');
     final source = await backup.readAsString();
-    await _writeAtomically(File(database.path), source);
-    return PgnDatabase(name: database.name, path: database.path, games: PgnGame.parseAll(source));
+    final games = await _parse(source);
+    await _writeAtomically(File(database.path), source, expectedSource: current);
+    return PgnDatabase(name: database.name, path: database.path, games: games);
   }
 
-  Future<void> exportDatabase(PgnDatabase database) async {
-    final bytes = utf8.encode(database.games.map((game) => game.raw).join('\n\n'));
+  Future<void> exportDatabase(PgnDatabase database, {Set<int>? indexes}) async {
+    await _validatedSource(database);
+    final ordered = indexes == null ? List<int>.generate(database.games.length, (index) => index) :
+        (indexes.toList()..sort());
+    if (ordered.any((index) => index < 0 || index >= database.games.length)) {
+      throw RangeError('Selección de partidas inválida.');
+    }
+    final bytes = utf8.encode(ordered.map((index) => database.games[index].raw).join('\n\n'));
     final path = await FilePicker.platform.saveFile(
       dialogTitle: 'Exportar base PGN',
       fileName: database.name.toLowerCase().endsWith('.pgn') ? database.name : '${database.name}.pgn',
@@ -192,13 +363,135 @@ class DatabaseStore {
     await File(path).writeAsBytes(bytes, flush: true);
   }
 
-  Future<void> deleteDatabase(PgnDatabase database) async {
-    final file = File(database.path);
-    if (await file.exists()) await file.delete();
-    final prefs = await SharedPreferences.getInstance();
-    final paths = prefs.getStringList(_indexKey) ?? <String>[];
-    paths.remove(database.path);
-    await prefs.setStringList(_indexKey, paths);
+  String _databaseName(String requested) {
+    final name = requested.trim();
+    if (name.isEmpty || name == '.' || name == '..' || path.basename(name) != name ||
+        name.contains('/') || name.contains('\\')) {
+      throw const FormatException('Nombre de base inválido.');
+    }
+    return name.toLowerCase().endsWith('.pgn') ? name : '$name.pgn';
+  }
+
+  Future<FileStat> databaseInfo(PgnDatabase database) => File(database.path).stat();
+
+  Future<PgnDatabase> reloadDatabase(PgnDatabase database) async {
+    final content = await File(database.path).readAsString();
+    return PgnDatabase(name: database.name, path: database.path, games: await _parse(content));
+  }
+
+  Future<PgnDatabase> duplicateDatabase(PgnDatabase database, String requestedName) async {
+    final content = await _validatedSource(database);
+    final name = _databaseName(requestedName);
+    final destination = File(path.join(path.dirname(database.path), name));
+    await destination.create(exclusive: true);
+    try {
+      await destination.writeAsString(content, flush: true);
+      await _remember(destination.path);
+    } catch (_) {
+      await destination.delete();
+      rethrow;
+    }
+    return PgnDatabase(name: name, path: destination.path, games: database.games);
+  }
+
+  Future<PgnDatabase> renameDatabase(PgnDatabase database, String requestedName) async {
+    await _validatedSource(database);
+    final name = _databaseName(requestedName);
+    final target = path.join(path.dirname(database.path), name);
+    if (path.equals(target, database.path)) return database;
+    final destination = File(target);
+    // Reserve the name so an existing database cannot be overwritten.
+    await destination.create(exclusive: true);
+    final oldFile = File(database.path);
+    final oldBackups = Directory(path.join(path.dirname(database.path), '.backups', path.basename(database.path)));
+    final newBackups = Directory(path.join(path.dirname(database.path), '.backups', name));
+    var movedFile = false;
+    var movedBackups = false;
+    try {
+      if (await newBackups.exists()) throw const FileSystemException('Ya existen copias con ese nombre.');
+      await oldFile.rename(target);
+      movedFile = true;
+      if (await oldBackups.exists()) {
+        await oldBackups.rename(newBackups.path);
+        movedBackups = true;
+      }
+      final prefs = await SharedPreferences.getInstance();
+      final paths = prefs.getStringList(_indexKey) ?? <String>[];
+      final updated = paths.map((entry) => entry == database.path ? target : entry).toSet().toList();
+      if (!await prefs.setStringList(_indexKey, updated)) throw StateError('No se pudo actualizar la lista de bases.');
+    } catch (_) {
+      if (movedBackups) await newBackups.rename(oldBackups.path);
+      if (movedFile) { await _moveToUnusedPath(destination, database.path); }
+      else { await destination.delete(); }
+      rethrow;
+    }
+    return PgnDatabase(name: name, path: target, games: database.games);
+  }
+
+  Future<DeletedDatabase> deleteDatabase(PgnDatabase database) async {
+    await _validatedSource(database);
+    final directory = Directory(path.join(path.dirname(database.path), '.chad-trash'));
+    await directory.create(recursive: true);
+    final encoded = base64Url.encode(utf8.encode(path.basename(database.path)));
+    var stamp = DateTime.now().microsecondsSinceEpoch;
+    File destination;
+    while (true) {
+      destination = File(path.join(directory.path, '$stamp--$encoded.pgn'));
+      try { await destination.create(exclusive: true); break; }
+      on FileSystemException { if (await destination.exists()) { stamp++; continue; } rethrow; }
+    }
+    var moved = false;
+    try {
+      await File(database.path).rename(destination.path);
+      moved = true;
+      final prefs = await SharedPreferences.getInstance();
+      final paths = prefs.getStringList(_indexKey) ?? <String>[];
+      paths.remove(database.path);
+      if (!await prefs.setStringList(_indexKey, paths)) throw StateError('No se pudo actualizar la lista de bases.');
+    } catch (_) {
+      if (moved) { await _moveToUnusedPath(destination, database.path); } else { await destination.delete(); }
+      rethrow;
+    }
+    return DeletedDatabase(originalPath: database.path, trashPath: destination.path);
+  }
+
+  Future<List<DeletedDatabase>> deletedDatabases({String? parentDirectory}) async {
+    final parent = parentDirectory ?? path.join((await getApplicationDocumentsDirectory()).path, 'databases');
+    final directory = Directory(path.join(parent, '.chad-trash'));
+    if (!await directory.exists()) return [];
+    final entries = <DeletedDatabase>[];
+    await for (final item in directory.list()) {
+      if (item is! File) continue;
+      final match = RegExp(r'^\d+--([A-Za-z0-9_=-]+)\.pgn$').firstMatch(path.basename(item.path));
+      if (match == null) continue;
+      try {
+        final name = utf8.decode(base64Url.decode(match.group(1)!));
+        if (path.basename(name) != name || name.contains('/') || name.contains('\\')) continue;
+        entries.add(DeletedDatabase(originalPath: path.join(parent, name), trashPath: item.path));
+      } catch (_) { /* Skip unrelated files. */ }
+    }
+    entries.sort((a, b) => b.trashPath.compareTo(a.trashPath));
+    return entries;
+  }
+
+  Future<PgnDatabase> restoreDeletedDatabase(DeletedDatabase entry) async {
+    final file = File(entry.trashPath);
+    final trashDirectory = path.join(path.dirname(entry.originalPath), '.chad-trash');
+    if (!path.equals(path.dirname(entry.trashPath), trashDirectory)) throw const FormatException('Papelera inválida.');
+    final content = await file.readAsString();
+    final games = await _parse(content);
+    final target = File(entry.originalPath);
+    await target.create(exclusive: true);
+    var moved = false;
+    try {
+      await file.rename(target.path);
+      moved = true;
+      await _remember(target.path);
+    } catch (_) {
+      if (moved) { await _moveToUnusedPath(target, file.path); } else { await target.delete(); }
+      rethrow;
+    }
+    return PgnDatabase(name: path.basename(target.path), path: target.path, games: games);
   }
 
   String _escape(String value) => value.replaceAll('"', "'");
@@ -208,7 +501,7 @@ class DatabaseStore {
     final paths = prefs.getStringList(_indexKey) ?? <String>[];
     paths.remove(path);
     paths.insert(0, path);
-    await prefs.setStringList(_indexKey, paths);
+    if (!await prefs.setStringList(_indexKey, paths)) throw StateError('No se pudo actualizar la lista de bases.');
   }
 
   Future<PgnDatabase?> importPgn() async {
@@ -223,6 +516,7 @@ class DatabaseStore {
     if (bytes == null) throw const FormatException('No se pudo leer el archivo.');
     // Reject invalid UTF-8 rather than silently replacing bytes in the source.
     final source = utf8.decode(bytes);
+    final games = await _parse(source);
     final directory = await getApplicationDocumentsDirectory();
     final pgnDirectory = Directory('${directory.path}/databases');
     await pgnDirectory.create(recursive: true);
@@ -239,7 +533,7 @@ class DatabaseStore {
     return PgnDatabase(
       name: file.uri.pathSegments.last,
       path: file.path,
-      games: PgnGame.parseAll(source),
+      games: games,
     );
   }
 }
