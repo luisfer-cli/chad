@@ -12,7 +12,7 @@ class ChessBoard extends StatelessWidget {
   final int? selected;
   final ValueChanged<int>? onSquare;
 
-  static const _icons = <String, IconData>{
+  static const _icons = <String, FaIconData>{
     'k': FontAwesomeIcons.chessKing, 'q': FontAwesomeIcons.chessQueen,
     'r': FontAwesomeIcons.chessRook, 'b': FontAwesomeIcons.chessBishop,
     'n': FontAwesomeIcons.chessKnight, 'p': FontAwesomeIcons.chessPawn,
@@ -54,7 +54,7 @@ class ChessBoard extends StatelessWidget {
                 child: InkWell(
                   onTap: onSquare == null ? null : () => onSquare!(index),
                   child: LayoutBuilder(builder: (context, constraints) => Stack(children: [
-                    if (piece != null) Center(child: ExcludeSemantics(child: Icon(
+                    if (piece != null) Center(child: ExcludeSemantics(child: FaIcon(
                       _icons[key], size: constraints.maxWidth * .65,
                       color: piece.color == chess.Side.white ? const Color(0xFFFFF9EA) : const Color(0xFF17251E),
                       shadows: const [Shadow(color: Colors.black54, blurRadius: 2)],
