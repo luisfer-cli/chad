@@ -1,8 +1,9 @@
 class PgnGame {
-  const PgnGame({required this.tags, required this.moves});
+  const PgnGame({required this.tags, required this.moves, required this.raw});
 
   final Map<String, String> tags;
   final String moves;
+  final String raw;
 
   String get white => tags['White'] ?? 'Desconocido';
   String get black => tags['Black'] ?? 'Desconocido';
@@ -33,7 +34,7 @@ class PgnGame {
           .replaceAll(RegExp(r'\([^)]*\)'), ' ')
           .replaceAll(RegExp(r'\s+'), ' ')
           .trim();
-      return PgnGame(tags: tags, moves: moves);
+      return PgnGame(tags: tags, moves: moves, raw: chunk.trim());
     }).where((game) => game.tags.isNotEmpty || game.moves.isNotEmpty).toList();
   }
 }

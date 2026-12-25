@@ -1,5 +1,10 @@
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 
+import 'features/analysis/game_review_screen.dart';
+import 'features/board/free_board_screen.dart';
+import 'features/library/create_game_screen.dart';
+import 'features/settings/settings_screen.dart';
 import 'models/pgn_database.dart';
 import 'services/database_store.dart';
 
@@ -63,6 +68,26 @@ class _ChadHomePageState extends State<ChadHomePage> {
     });
   }
 
+  Future<void> _createDatabase() async {
+    final controller = TextEditingController();
+    final name = await showDialog<String>(context: context, builder: (context) => AlertDialog(
+      title: const Text('Nueva base PGN'),
+      content: TextField(controller: controller, autofocus: true,
+          decoration: const InputDecoration(labelText: 'Nombre')),
+      actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancelar')),
+        FilledButton(onPressed: () => Navigator.pop(context, controller.text), child: const Text('Crear'))],
+    ));
+    controller.dispose();
+    if (name == null || name.trim().isEmpty) return;
+    try {
+      final database = await _store.createDatabase(name);
+      await _refreshRecent();
+      _open(database);
+    } catch (error) {
+      if (mounted) setState(() => _error = 'No se pudo crear la base: $error');
+    }
+  }
+
   Future<void> _import() async {
     setState(() => _error = null);
     try {
@@ -91,10 +116,12 @@ class _ChadHomePageState extends State<ChadHomePage> {
         ],
       ),
       body: _section == 1
-          ? const BoardScreen()
-          : hasDatabase
-              ? _databaseWorkspace()
-              : _libraryHome(),
+          ? const FreeBoardScreen()
+          : _section == 2
+              ? const SettingsScreen()
+              : hasDatabase
+                  ? _databaseWorkspace()
+                  : _libraryHome(),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _section,
         onDestinationSelected: (index) => setState(() => _section = index),
@@ -102,6 +129,7 @@ class _ChadHomePageState extends State<ChadHomePage> {
           NavigationDestination(icon: Icon(Icons.library_books_outlined),
               selectedIcon: Icon(Icons.library_books), label: 'Biblioteca'),
           NavigationDestination(icon: Icon(Icons.grid_4x4), label: 'Tablero'),
+          NavigationDestination(icon: Icon(Icons.settings_outlined), label: 'Ajustes'),
         ],
       ),
     );
@@ -119,8 +147,14 @@ class _ChadHomePageState extends State<ChadHomePage> {
             const SizedBox(height: 24),
             FilledButton.icon(
               onPressed: _import,
-              icon: const Icon(Icons.add),
-              label: const Text('Abrir base PGN'),
+              icon: const Icon(Icons.file_open_outlined),
+              label: const Text('Importar base PGN'),
+            ),
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              onPressed: _createDatabase,
+              icon: const Icon(Icons.create_new_folder_outlined),
+              label: const Text('Crear base nueva'),
             ),
             if (_error != null) ...[
               const SizedBox(height: 12),
@@ -140,7 +174,7 @@ class _ChadHomePageState extends State<ChadHomePage> {
             else
               ..._recent.map((database) => Card(
                     child: ListTile(
-                      leading: const Icon(Icons.database_outlined),
+                      leading: const Icon(Icons.storage),
                       title: Text(database.name, maxLines: 1, overflow: TextOverflow.ellipsis),
                       subtitle: Text('${database.games.length} partidas'),
                       trailing: const Icon(Icons.chevron_right),
@@ -163,7 +197,7 @@ class _ChadHomePageState extends State<ChadHomePage> {
               itemCount: _tabs.length,
               itemBuilder: (context, index) => Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 4),
-                child: ChoiceChip(
+                child: InputChip(
                   label: Text(_tabs[index].name, maxLines: 1,
                       overflow: TextOverflow.ellipsis),
                   selected: index == _selectedTab,
@@ -178,15 +212,19 @@ class _ChadHomePageState extends State<ChadHomePage> {
               ),
             ),
           ),
-        Expanded(child: GameListScreen(database: database)),
+        Expanded(child: GameListScreen(
+          database: database,
+          onDatabaseChanged: (updated) => setState(() => _tabs[_selectedTab] = updated),
+        )),
       ],
     );
   }
 }
 
 class GameListScreen extends StatefulWidget {
-  const GameListScreen({required this.database, super.key});
+  const GameListScreen({required this.database, required this.onDatabaseChanged, super.key});
   final PgnDatabase database;
+  final ValueChanged<PgnDatabase> onDatabaseChanged;
 
   @override
   State<GameListScreen> createState() => _GameListScreenState();
@@ -206,6 +244,26 @@ class _GameListScreenState extends State<GameListScreen> {
       children: [
         ListTile(
           title: Text(widget.database.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+          trailing: IconButton(
+            tooltip: 'Agregar partida',
+            icon: const Icon(Icons.add_circle_outline),
+            onPressed: () async {
+              final data = await Navigator.of(context).push<Map<String, String>>(
+                  MaterialPageRoute(builder: (_) => const CreateGameScreen()));
+              if (data == null) return;
+              try {
+                final updated = await DatabaseStore().addGame(widget.database,
+                  white: data['white']!, black: data['black']!, event: data['event']!,
+                  date: data['date']!, result: data['result']!, moves: data['moves']!);
+                widget.onDatabaseChanged(updated);
+                if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('Partida agregada a la base PGN.')));
+              } catch (error) {
+                if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text('Error al guardar: $error')));
+              }
+            },
+          ),
           subtitle: Text('${widget.database.games.length} partidas'),
           leading: const Icon(Icons.storage),
         ),
@@ -230,7 +288,7 @@ class _GameListScreenState extends State<GameListScreen> {
                       subtitle: Text(game.event),
                       trailing: const Icon(Icons.chevron_right),
                       onTap: () => Navigator.of(context).push(MaterialPageRoute(
-                        builder: (_) => GameDetailScreen(game: game),
+                        builder: (_) => GameReviewScreen(game: game),
                       )),
                     );
                   },
@@ -346,7 +404,7 @@ class _BoardScreenState extends State<BoardScreen> {
                       child: FittedBox(
                         child: Text(_squares[index], style: TextStyle(
                           fontSize: 40,
-                          color: _squares[index].contains(RegExp(r'[♙♖♘♗♕♔]'))
+                          color: '♙♖♘♗♕♔'.contains(_squares[index])
                               ? Colors.white : const Color(0xFF202020),
                           shadows: const [Shadow(blurRadius: 2, color: Colors.black54)],
                         )),

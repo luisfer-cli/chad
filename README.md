@@ -4,7 +4,7 @@
 
 CHAD está pensado para importar, explorar, buscar, combinar y editar partidas PGN, guardar anotaciones y analizar partidas con Stockfish.
 
-> Estado: inicio del proyecto. El MVP y la integración de Stockfish todavía están por implementar.
+> Estado: prototipo en desarrollo. Ya hay importación/creación PGN, navegación por jugadas y análisis Stockfish inicial; faltan funciones avanzadas de edición y persistencia de anotaciones.
 
 ## Objetivos
 
@@ -12,7 +12,9 @@ CHAD está pensado para importar, explorar, buscar, combinar y editar partidas P
 - Importar, agregar, editar, eliminar y fusionar partidas.
 - Buscar por metadatos y explorar partidas en un tablero.
 - Guardar anotaciones y exportar PGN.
-- Analizar partidas completas con Stockfish en Android.
+- Analizar posiciones con Stockfish integrado en Android (análisis completo por partida pendiente).
+- Crear bases PGN y agregar partidas con cabeceras y notación SAN.
+- Revisar partidas jugada a jugada y configurar el tiempo de análisis.
 
 ## Compilación
 
@@ -24,4 +26,4 @@ flutter run
 flutter build apk --release
 ```
 
-Stockfish se integrará posteriormente como motor UCI Android, incluyendo los binarios y archivos de red necesarios conforme a su licencia GPL.
+La integración usa `stockfish_chess_engine`, que empaqueta Stockfish nativo para Android. Stockfish se distribuye bajo GPL; antes de publicar APKs, CHAD deberá incluir los avisos, textos de licencia y ofertas de código fuente correspondientes a las versiones exactas distribuidas. Verifica también las licencias de todas las dependencias empaquetadas.
