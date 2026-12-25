@@ -47,6 +47,7 @@ jobs:
           print(f'Patched {gradle}: compileSdk 36')
           PY
       - name: Analyze and test
+        timeout-minutes: 5
         run: |
           flutter analyze --no-fatal-infos
           flutter test

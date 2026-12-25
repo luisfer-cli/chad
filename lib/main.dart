@@ -10,11 +10,13 @@ import 'features/settings/settings_screen.dart';
 import 'models/pgn_database.dart';
 import 'services/database_store.dart';
 import 'services/position_search.dart';
+import 'services/repertoire_store.dart';
 
 void main() => runApp(const ChadApp());
 
 class ChadApp extends StatelessWidget {
-  const ChadApp({super.key});
+  const ChadApp({this.repertoireLoader, super.key});
+  final Future<List<RepertoireItem>> Function()? repertoireLoader;
 
   @override
   Widget build(BuildContext context) => MaterialApp(
@@ -27,12 +29,13 @@ class ChadApp extends StatelessWidget {
           ),
           useMaterial3: true,
         ),
-        home: const ChadHomePage(),
+        home: ChadHomePage(repertoireLoader: repertoireLoader),
       );
 }
 
 class ChadHomePage extends StatefulWidget {
-  const ChadHomePage({super.key});
+  const ChadHomePage({this.repertoireLoader, super.key});
+  final Future<List<RepertoireItem>> Function()? repertoireLoader;
 
   @override
   State<ChadHomePage> createState() => _ChadHomePageState();
@@ -132,7 +135,7 @@ class _ChadHomePageState extends State<ChadHomePage> {
           if (index >= 0) setState(() => _tabs[index] = database);
           _refreshRecent();
         }),
-        RepertoireScreen(refreshToken: _repertoireRefresh),
+        RepertoireScreen(refreshToken: _repertoireRefresh, loadItems: widget.repertoireLoader),
         const SettingsScreen(),
       ]),
       bottomNavigationBar: NavigationBar(

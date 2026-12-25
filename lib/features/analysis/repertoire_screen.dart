@@ -14,14 +14,15 @@ import 'repertoire_practice_screen.dart';
 import 'repertoire_editor_screen.dart';
 
 class RepertoireScreen extends StatefulWidget {
-  const RepertoireScreen({this.refreshToken = 0, super.key});
+  const RepertoireScreen({this.refreshToken = 0, this.loadItems, super.key});
   final int refreshToken;
+  final Future<List<RepertoireItem>> Function()? loadItems;
   @override
   State<RepertoireScreen> createState() => _RepertoireScreenState();
 }
 
 class _RepertoireScreenState extends State<RepertoireScreen> {
-  final _store = RepertoireStore();
+  late final _store = RepertoireStore();
   late Future<List<RepertoireItem>> _items;
   bool _backupBusy = false;
   final _searchController = TextEditingController();
@@ -44,7 +45,7 @@ class _RepertoireScreenState extends State<RepertoireScreen> {
     if (oldWidget.refreshToken != widget.refreshToken) _reload();
   }
 
-  void _reload() { _fenFilter = null; _fenMatches = null; _items = _store.all(); }
+  void _reload() { _fenFilter = null; _fenMatches = null; _items = widget.loadItems?.call() ?? _store.all(); }
 
   Future<void> _searchPosition() async {
     if (_backupBusy) return;
