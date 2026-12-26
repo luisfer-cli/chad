@@ -1,0 +1,6 @@
+Piezas de ajedrez «Cburnett» por Colin M. L. Burnett (Cburnett).
+Licencia: Creative Commons Atribución-CompartirIgual 3.0 Unported (CC BY-SA 3.0).
+Fuente: https://commons.wikimedia.org/wiki/Category:SVG_chess_pieces
+Archivos obtenidos del proyecto Lichess: https://github.com/lichess-org/lila/tree/master/public/piece/cburnett
+Licencia completa: LICENSE.txt y https://creativecommons.org/licenses/by-sa/3.0/
+Las imágenes se distribuyen sin modificar.

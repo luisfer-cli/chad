@@ -145,7 +145,9 @@ class _ChadHomePageState extends State<ChadHomePage> {
   @override
   Widget build(BuildContext context) {
     final hasDatabase = _tabs.isNotEmpty && _selectedTab < _tabs.length;
-    final wide = MediaQuery.sizeOf(context).width >= 600;
+    final size = MediaQuery.sizeOf(context);
+    // A tall window keeps bottom navigation, even when its width is tablet-sized.
+    final wide = size.width >= 600 && size.width > size.height;
     return Scaffold(
       appBar: AppBar(
         title: Text(_section == 1 ? 'Tablero' : 'CHAD'),

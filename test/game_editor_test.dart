@@ -17,7 +17,7 @@ void main() {
     await tester.ensureVisible(find.text('1. e4'));
     await tester.tap(find.text('1. e4'));
     await tester.pumpAndSettle();
-    expect(find.text('1... e5'), findsOneWidget);
+    expect(find.text('e5'), findsOneWidget);
     expect(find.text('1... c5'), findsOneWidget);
     await tester.ensureVisible(find.text('1... c5'));
     await tester.tap(find.text('1... c5'));
@@ -26,7 +26,7 @@ void main() {
     expect(selected!.board.pieceAt(chess.Square.parse('c5')!), isNotNull);
   });
 
-  testWidgets('permite navegar directamente desde el árbol completo', (tester) async {
+  testWidgets('el árbol integrado permite navegar directamente a una variante', (tester) async {
     tester.view.physicalSize = const Size(800, 1200);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -36,12 +36,139 @@ void main() {
       child: GameEditor(initialPgn: pgn, readOnly: true, onChanged: (_) {},
         onPositionChanged: (position) => selected = position),
     ))));
-    await tester.ensureVisible(find.text('Ver variantes'));
-    await tester.tap(find.text('Ver variantes'));
-    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('1... c5'));
     await tester.tap(find.text('1... c5'));
     await tester.pumpAndSettle();
     expect(selected!.board.pieceAt(chess.Square.parse('c5')!), isNotNull);
+  });
+
+  testWidgets('muestra toda la línea y permite saltar a una jugada futura', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(800, 1200);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    chess.Position? selected;
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: SingleChildScrollView(
+      child: GameEditor(initialPgn: pgn, readOnly: true, onChanged: (_) {},
+        onPositionChanged: (position) => selected = position),
+    ))));
+    expect(find.text('1. e4'), findsOneWidget);
+    expect(find.text('e5'), findsOneWidget);
+    expect(find.text('1... c5'), findsOneWidget);
+    expect(find.text('2. Nf3'), findsOneWidget);
+    await tester.ensureVisible(find.text('2. Nf3'));
+    await tester.tap(find.text('2. Nf3'));
+    await tester.pumpAndSettle();
+    expect(selected!.board.pieceAt(chess.Square.parse('f3')!), isNotNull);
+    expect(find.byWidgetPredicate((widget) => widget is Semantics &&
+      widget.properties.label == '2. Nf3' && widget.properties.selected == true), findsOneWidget);
+  });
+
+  testWidgets('eliminar otra variante mantiene la posición actual', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(800, 1200);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    chess.Position? selected;
+    String? updated;
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: SingleChildScrollView(
+      child: GameEditor(initialPgn: pgn, onChanged: (_) {}, onPgnChanged: (value) => updated = value,
+        onPositionChanged: (position) => selected = position),
+    ))));
+    await tester.ensureVisible(find.text('2. Nf3'));
+    await tester.tap(find.text('2. Nf3'));
+    await tester.pumpAndSettle();
+    final fen = selected!.fen;
+    await tester.ensureVisible(find.text('1... c5'));
+    await tester.longPress(find.text('1... c5'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Eliminar variante'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Eliminar'));
+    await tester.pumpAndSettle();
+    expect(selected!.fen, fen);
+    expect(updated, isNot(contains('c5')));
+    expect(find.text('2. Nf3'), findsOneWidget);
+  });
+
+  testWidgets('hacer principal una variante distinta conserva la posición seleccionada', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(800, 1200);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    chess.Position? selected;
+    String? updated;
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: SingleChildScrollView(
+      child: GameEditor(initialPgn: pgn, onChanged: (_) {}, onPgnChanged: (value) => updated = value,
+        onPositionChanged: (position) => selected = position),
+    ))));
+    await tester.ensureVisible(find.text('e5'));
+    await tester.tap(find.text('e5'));
+    await tester.pumpAndSettle();
+    final fen = selected!.fen;
+    await tester.ensureVisible(find.text('1... c5'));
+    await tester.longPress(find.text('1... c5'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Hacer principal'));
+    await tester.pumpAndSettle();
+    expect(selected!.fen, fen);
+    expect(chess.PgnGame.parsePgn(updated!).moves.children.first.children.first.data.san, 'c5');
+    expect(find.byWidgetPredicate((widget) => widget is Semantics &&
+      widget.properties.label == '1... e5' && widget.properties.selected == true), findsOneWidget);
+  });
+
+  testWidgets('el árbol integrado muestra variantes y subvariantes indentadas', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(800, 1200);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    const tree = '[Event "Ramas"]\n\n1. e4 e5 (1... c5 2. Nf3 (2. Nc3) d6) 2. Nf3 *';
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: SingleChildScrollView(
+      child: GameEditor(initialPgn: tree, readOnly: true, onChanged: (_) {}),
+    ))));
+    expect(find.text('1... c5'), findsOneWidget);
+    expect(find.text('2. Nc3'), findsOneWidget);
+    expect(tester.getTopLeft(find.text('2. Nc3')).dx,
+      greaterThan(tester.getTopLeft(find.text('1... c5')).dx));
+    expect(find.bySemanticsLabel('Variante nivel 2'), findsOneWidget);
+  });
+
+  testWidgets('el árbol se desplaza a la posición actual en partidas largas', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(800, 1200);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final moves = List.generate(30, (index) => index.isEven
+      ? '${index + 1}. Nf3 Nf6' : '${index + 1}. Ng1 Ng8').join(' ');
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: SingleChildScrollView(
+      child: GameEditor(initialPgn: '[Event "Larga"]\n\n$moves *', readOnly: true, onChanged: (_) {}),
+    ))));
+    await tester.ensureVisible(find.byTooltip('Ir al final de la línea'));
+    await tester.tap(find.byTooltip('Ir al final de la línea'));
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('30. Ng1'), findsOneWidget);
+    expect(find.byWidgetPredicate((widget) => widget is Semantics &&
+      widget.properties.label == '30... Ng8' && widget.properties.selected == true), findsOneWidget);
+  });
+
+  testWidgets('el árbol largo se desplaza sin mover el tablero', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(800, 1200);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final moves = List.generate(30, (index) => index.isEven
+      ? '${index + 1}. Nf3 Nf6' : '${index + 1}. Ng1 Ng8').join(' ');
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: SingleChildScrollView(
+      child: GameEditor(initialPgn: '[Event "Larga"]\n\n$moves *', readOnly: true, onChanged: (_) {}),
+    ))));
+    await tester.ensureVisible(find.byKey(const ValueKey('move-tree-panel')));
+    await tester.pump();
+    final boardTop = tester.getTopLeft(find.byType(ChessBoard)).dy;
+    await tester.dragUntilVisible(find.text('30. Ng1'), find.byKey(const ValueKey('move-tree-list')),
+      const Offset(0, -180), maxIteration: 30);
+    expect(find.text('30. Ng1'), findsOneWidget);
+    expect(tester.getTopLeft(find.byType(ChessBoard)).dy, closeTo(boardTop, 0.1));
   });
 
   testWidgets('muestra las marcas asociadas a cada posición', (tester) async {

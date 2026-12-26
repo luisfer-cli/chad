@@ -1,6 +1,7 @@
 import 'dart:ui';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/material.dart';
 import 'package:chad/main.dart';
 import 'package:chad/features/board/chess_board.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -43,6 +44,29 @@ void main() {
     await advanceUi(tester);
     expect(find.bySemanticsLabel('e4, peón blanco'), findsOneWidget);
     expect(find.text('1. e4'), findsOneWidget);
+  });
+
+  testWidgets('la navegación de tableta vertical permanece abajo al rotar', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(800, 1200);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(ChadApp(repertoireLoader: () async => []));
+    await advanceUi(tester);
+    expect(find.byType(NavigationBar), findsOneWidget);
+    expect(find.byType(NavigationRail), findsNothing);
+    await tester.tap(find.text('Tablero'));
+    await advanceUi(tester);
+    tester.view.physicalSize = const Size(1200, 800);
+    await advanceUi(tester);
+    expect(find.byType(NavigationRail), findsOneWidget);
+    expect(find.byType(NavigationBar), findsNothing);
+    expect(find.bySemanticsLabel('e2, peón blanco'), findsOneWidget);
+    tester.view.physicalSize = const Size(800, 1200);
+    await advanceUi(tester);
+    expect(find.byType(NavigationBar), findsOneWidget);
+    expect(find.byType(NavigationRail), findsNothing);
+    expect(find.bySemanticsLabel('e2, peón blanco'), findsOneWidget);
   });
 
   testWidgets('conserva el análisis al cambiar de sección', (tester) async {

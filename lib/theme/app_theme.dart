@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../services/app_settings.dart';
+import 'board_colors.dart';
 
 abstract final class AppTheme {
   static const _light = ColorScheme.light(
@@ -59,6 +60,8 @@ abstract final class AppTheme {
     };
   }
 
-  static ThemeData light(AppAccent accent) => ThemeData(colorScheme: _accent(_light, accent), useMaterial3: true);
-  static ThemeData dark(AppAccent accent) => ThemeData(colorScheme: _accent(_dark, accent), useMaterial3: true);
+  static ThemeData light(AppAccent accent) => ThemeData(colorScheme: _accent(_light, accent), useMaterial3: true,
+    extensions: [BoardColors.forTheme(accent, Brightness.light)]);
+  static ThemeData dark(AppAccent accent) => ThemeData(colorScheme: _accent(_dark, accent), useMaterial3: true,
+    extensions: [BoardColors.forTheme(accent, Brightness.dark)]);
 }

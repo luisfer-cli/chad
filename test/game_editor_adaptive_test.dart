@@ -52,14 +52,21 @@ void main() {
       await tester.pump();
       final board = tester.getRect(find.byType(GridView));
       final tools = tester.getRect(find.byTooltip('Mover piezas'));
+      final editControl = tester.getRect(find.byTooltip('Deshacer'));
+      final navigation = tester.getRect(find.byTooltip('Ir al inicio'));
       expect(board.width, closeTo(board.height, 0.1));
       expect(board.width, lessThanOrEqualTo(size.width));
+      expect(tools.top, greaterThanOrEqualTo(board.bottom));
+      expect(navigation.top, greaterThanOrEqualTo(board.bottom));
       if (split) {
-        expect(tools.left, greaterThanOrEqualTo(board.right));
+        expect(editControl.left, greaterThanOrEqualTo(board.right));
         expect(tester.getRect(find.byTooltip('Siguiente')).bottom, lessThanOrEqualTo(size.height));
       } else {
-        expect(tools.bottom, lessThanOrEqualTo(board.top));
-        if (size.width >= 800) expect(board.width, greaterThanOrEqualTo(600));
+        expect(editControl.bottom, lessThanOrEqualTo(board.top));
+        if (size.width >= 800) {
+          expect(board.width, greaterThanOrEqualTo(600));
+          expect(tools.top, closeTo(navigation.top, 0.1));
+        }
       }
     });
   }

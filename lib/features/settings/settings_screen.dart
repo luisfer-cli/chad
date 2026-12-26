@@ -35,7 +35,8 @@ class SettingsScreen extends StatelessWidget {
           Card(child: Padding(padding: const EdgeInsets.all(16), child:
             DropdownButtonFormField<AppAccent>(
               initialValue: settings.accent,
-              decoration: const InputDecoration(labelText: 'Color de acento', prefixIcon: Icon(Icons.color_lens_outlined)),
+              decoration: const InputDecoration(labelText: 'Color de acento',
+                helperText: 'También cambia los colores del tablero.', prefixIcon: Icon(Icons.color_lens_outlined)),
               items: const [
                 DropdownMenuItem(value: AppAccent.green, child: Text('Verde')),
                 DropdownMenuItem(value: AppAccent.blue, child: Text('Azul')),

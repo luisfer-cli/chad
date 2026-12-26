@@ -1,5 +1,6 @@
 import 'package:chad/services/app_settings.dart';
 import 'package:chad/theme/app_theme.dart';
+import 'package:chad/theme/board_colors.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -45,6 +46,26 @@ void main() {
         expect(contrast(scheme.secondaryContainer, scheme.onSecondaryContainer), greaterThanOrEqualTo(4.5));
       }
     }
+  });
+
+  test('todos los tableros contrastan con los contornos negros de las piezas', () {
+    double contrast(Color a, Color b) {
+      final first = a.computeLuminance();
+      final second = b.computeLuminance();
+      return ((first > second ? first : second) + 0.05) /
+          ((first > second ? second : first) + 0.05);
+    }
+    final darkSquares = <Color>{};
+    for (final accent in AppAccent.values) {
+      for (final brightness in Brightness.values) {
+        final colors = BoardColors.forTheme(accent, brightness);
+        darkSquares.add(colors.darkSquare);
+        for (final background in [colors.lightSquare, colors.darkSquare, colors.selectedSquare]) {
+          expect(contrast(BoardColors.coordinateInk, background), greaterThanOrEqualTo(4.5));
+        }
+      }
+    }
+    expect(darkSquares.length, greaterThanOrEqualTo(AppAccent.values.length));
   });
 
   test('corrige valores fuera de rango y tiempos desconocidos', () async {
