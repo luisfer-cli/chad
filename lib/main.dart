@@ -83,6 +83,7 @@ class _ChadHomePageState extends State<ChadHomePage> {
   final _tabs = <PgnDatabase>[];
   List<RecentDatabase> _recent = const [];
   String? _openingRecent;
+  bool _importing = false;
   int _selectedTab = 0;
   int _section = 0;
   int _repertoireRefresh = 0;
@@ -106,7 +107,7 @@ class _ChadHomePageState extends State<ChadHomePage> {
   }
 
   Future<void> _openRecent(RecentDatabase database) async {
-    if (_openingRecent != null) return;
+    if (_openingRecent != null || _importing) return;
     final existing = _tabs.indexWhere((tab) => tab.path == database.path);
     if (existing >= 0) { _open(_tabs[existing]); return; }
     setState(() => _openingRecent = database.path);
@@ -156,7 +157,8 @@ class _ChadHomePageState extends State<ChadHomePage> {
   }
 
   Future<void> _import() async {
-    setState(() => _error = null);
+    if (_importing || _openingRecent != null) return;
+    setState(() { _error = null; _importing = true; });
     try {
       final database = await _store.importPgn();
       if (database != null) {
@@ -167,6 +169,8 @@ class _ChadHomePageState extends State<ChadHomePage> {
       if (mounted) setState(() => _error = 'No se pudo importar el archivo. Comprueba que sea un PGN codificado en UTF-8.');
     } catch (_) {
       if (mounted) setState(() => _error = 'No se pudo importar la base. Comprueba el archivo e inténtalo de nuevo.');
+    } finally {
+      if (mounted) setState(() => _importing = false);
     }
   }
 
@@ -202,7 +206,10 @@ class _ChadHomePageState extends State<ChadHomePage> {
             icon: const Icon(Icons.account_circle_outlined)),
         ],
       ),
-      body: Row(children: [
+      body: Column(children: [
+        if (_importing || _openingRecent != null)
+          const Semantics(label: 'Abriendo PGN', child: LinearProgressIndicator()),
+        Expanded(child: Row(children: [
         SizedBox(width: wide ? railWidth : 0, child: wide ? LayoutBuilder(builder: (context, constraints) =>
           SingleChildScrollView(child: SizedBox(
           height: constraints.maxHeight < railHeight ? railHeight : constraints.maxHeight,
@@ -236,6 +243,7 @@ class _ChadHomePageState extends State<ChadHomePage> {
         RepertoireScreen(refreshToken: _repertoireRefresh, loadItems: widget.repertoireLoader),
         const WoodpeckerScreen(),
         const SettingsScreen(),
+      ])),
       ])),
       ]),
       bottomNavigationBar: wide ? null : NavigationBar(
@@ -1209,7 +1217,8 @@ class _GameListScreenState extends State<GameListScreen> {
                   leading: _selecting ? Checkbox(value: _selected.contains(originalIndex),
                     onChanged: _busy ? null : (value) => setState(() {
                       if (value == true) { _selected.add(originalIndex); } else { _selected.remove(originalIndex); }
-                    })) : CircleAvatar(child: Text(game.result)),
+                    })) : CircleAvatar(child: Text(game.result == '1/2-1/2' ? '½–½' : game.result,
+                      semanticsLabel: game.result == '1/2-1/2' ? 'Tablas' : game.result)),
                   title: Text('${game.white} – ${game.black}'),
                   subtitle: Text(game.tags['CHADTags']?.isNotEmpty == true
                     ? '${game.event}\n${game.tags['CHADTags']}' : game.event),

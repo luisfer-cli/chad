@@ -533,7 +533,7 @@ class _GameEditorState extends State<GameEditor> {
     final details = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       const SizedBox(height: 8),
       Card(key: const ValueKey('move-tree-panel'), clipBehavior: Clip.antiAlias,
-        child: ConstrainedBox(constraints: BoxConstraints(maxHeight: math.min(MediaQuery.sizeOf(context).height * .35, 320)),
+        child: ConstrainedBox(constraints: BoxConstraints(maxHeight: math.min(MediaQuery.sizeOf(context).height * .18, 160)),
           child: _MoveTreePanel(root: _root, current: _current, revision: _treeRevision,
             moveText: _moveText, onSelect: _go, hideFuture: _hideFuture,
             onActions: widget.readOnly || _invalid ? null : _moveActions))),
@@ -550,7 +550,11 @@ class _GameEditorState extends State<GameEditor> {
         math.max(224.0, math.min(window.height * 0.65, 640.0)));
       final sidebarHeight = math.max(0.0, window.height - padding.vertical - kToolbarHeight - 32);
       final boardLimit = math.max(0.0, window.height - padding.vertical - kToolbarHeight - 112);
+      final topPlayer = _game.headers[_flipped ? 'White' : 'Black'];
+      final bottomPlayer = _game.headers[_flipped ? 'Black' : 'White'];
       final board = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        if (topPlayer != null && topPlayer.trim().isNotEmpty)
+          Text(topPlayer, style: Theme.of(context).textTheme.labelSmall),
         Semantics(
           label: suggestedMove == null ? null : 'Stockfish sugiere ${suggestedMove.from.name} a ${suggestedMove.to.name}',
           child: ChessBoard(position: _current.position, flipped: _flipped, selected: _selected,
@@ -561,24 +565,22 @@ class _GameEditorState extends State<GameEditor> {
               from: suggestedMove.from, to: suggestedMove.to),
           ], legalTargets: legalTargets,
           onSquare: widget.readOnly || _invalid ? null : _tap)),
-        Wrap(alignment: WrapAlignment.center, crossAxisAlignment: WrapCrossAlignment.center, children: [
-          Wrap(alignment: WrapAlignment.center, crossAxisAlignment: WrapCrossAlignment.center, children: [
-          IconButton(tooltip: 'Ir al inicio', onPressed: _current.parent == null ? null : () => _go(_root),
-            icon: const Icon(Icons.first_page)),
+        if (bottomPlayer != null && bottomPlayer.trim().isNotEmpty)
+          Text(bottomPlayer, style: Theme.of(context).textTheme.labelSmall),
+        Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
           IconButton(tooltip: 'Anterior', onPressed: _current.parent == null ? null : () => _go(_current.parent!),
             icon: const Icon(Icons.chevron_left)),
+          Expanded(child: Wrap(alignment: WrapAlignment.center, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          IconButton(tooltip: 'Ir al inicio', onPressed: _current.parent == null ? null : () => _go(_root),
+            icon: const Icon(Icons.first_page)),
           Semantics(label: _current.position.turn == chess.Side.white ? 'Juegan blancas' : 'Juegan negras',
             child: Container(width: 16, height: 16, margin: const EdgeInsets.symmetric(horizontal: 8),
               decoration: BoxDecoration(shape: BoxShape.circle,
                 color: _current.position.turn == chess.Side.white ? Colors.white : Colors.black,
                 border: Border.all(color: Theme.of(context).colorScheme.outline))),
           ),
-          IconButton(tooltip: 'Siguiente', onPressed: _hideFuture || _current.children.isEmpty ? null : () => _go(_current.children.first),
-            icon: const Icon(Icons.chevron_right)),
           IconButton(tooltip: 'Ir al final de la línea', onPressed: _hideFuture || _current.children.isEmpty ? null : _goLast,
             icon: const Icon(Icons.last_page)),
-          ]),
-          Wrap(alignment: WrapAlignment.center, children: [
             if (!widget.readOnly && !_invalid)
               for (final option in [
                 (_BoardTool.move, 'Mover piezas', Icons.touch_app_outlined),
@@ -597,7 +599,9 @@ class _GameEditorState extends State<GameEditor> {
                 ),
             IconButton(tooltip: 'Girar tablero', onPressed: () => setState(() => _flipped = !_flipped),
               icon: const Icon(Icons.rotate_90_degrees_ccw)),
-          ]),
+          ])),
+          IconButton(tooltip: 'Siguiente', onPressed: _hideFuture || _current.children.isEmpty ? null : () => _go(_current.children.first),
+            icon: const Icon(Icons.chevron_right)),
         ]),
 
       ]);
