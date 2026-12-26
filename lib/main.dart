@@ -13,6 +13,7 @@ import 'features/library/game_filter_screen.dart';
 import 'features/library/saved_filters_screen.dart';
 import 'features/library/trash_screen.dart';
 import 'features/settings/settings_screen.dart';
+import 'features/profile/profile_screen.dart';
 import 'models/pgn_database.dart';
 import 'models/game_filter.dart';
 import 'services/database_store.dart';
@@ -144,6 +145,14 @@ class _ChadHomePageState extends State<ChadHomePage> {
     }
   }
 
+  Future<void> _openProfile() async {
+    final database = await Navigator.of(context).push<PgnDatabase>(
+      MaterialPageRoute(builder: (_) => const ProfileScreen()));
+    if (!mounted) return;
+    await _refreshRecent();
+    if (mounted && database != null) _open(database);
+  }
+
   @override
   Widget build(BuildContext context) {
     final hasDatabase = _tabs.isNotEmpty && _selectedTab < _tabs.length;
@@ -164,6 +173,8 @@ class _ChadHomePageState extends State<ChadHomePage> {
             onPressed: _import,
             icon: const Icon(Icons.file_open_outlined),
           ),
+          IconButton(tooltip: 'Perfil', onPressed: _openProfile,
+            icon: const Icon(Icons.account_circle_outlined)),
         ],
       ),
       body: Row(children: [

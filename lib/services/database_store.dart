@@ -23,6 +23,9 @@ class PartialMoveException implements Exception {
 }
 
 class DatabaseStore {
+  DatabaseStore({Future<Directory> Function()? documentsDirectory})
+      : _documentsDirectory = documentsDirectory ?? getApplicationDocumentsDirectory;
+  final Future<Directory> Function() _documentsDirectory;
   static const _indexKey = 'recent_pgn_paths_v1';
 
   Future<List<PgnGame>> _parse(String source) => compute(PgnGame.parseAll, source);
@@ -126,6 +129,22 @@ class DatabaseStore {
     await file.create();
     await _remember(file.path);
     return PgnDatabase(name: name, path: file.path, games: const []);
+  }
+
+  /// Append a complete PGN without discarding FEN, headers, comments or variations.
+  Future<PgnDatabase> appendPgn(PgnDatabase database, String raw) async {
+    final input = raw.trim();
+    if (!RegExp(r'^\[Event\s+"', multiLine: true).hasMatch(input)) {
+      throw const FormatException('La partida necesita una cabecera Event.');
+    }
+    final parsed = await _parse(input);
+    if (parsed.length != 1) throw const FormatException('Se esperaba una sola partida.');
+    final existing = await _validatedSource(database);
+    final combined = existing.trim().isEmpty ? input : '$existing\n\n$input';
+    final games = await _parse(combined);
+    if (games.length != database.games.length + 1) throw StateError('No se pudo conservar la partida.');
+    await _writeAtomically(File(database.path), combined, expectedSource: existing);
+    return PgnDatabase(name: database.name, path: database.path, games: games);
   }
 
   Future<PgnDatabase> addGame(PgnDatabase database, {
@@ -502,6 +521,37 @@ class DatabaseStore {
     paths.remove(path);
     paths.insert(0, path);
     if (!await prefs.setStringList(_indexKey, paths)) throw StateError('No se pudo actualizar la lista de bases.');
+  }
+
+  /// Creates a new library database without overwriting existing user files.
+  Future<PgnDatabase> importPgnText(String requestedName, String source) async {
+    final content = source.trim();
+    if (content.isEmpty || !RegExp(r'^\[Event\s+"').hasMatch(content)) {
+      throw const FormatException('El archivo no contiene partidas PGN reconocibles.');
+    }
+    final games = await _parse(content);
+    if (games.isEmpty) throw const FormatException('El archivo no contiene partidas.');
+    final directory = await _documentsDirectory();
+    final pgnDirectory = Directory('${directory.path}/databases');
+    await pgnDirectory.create(recursive: true);
+    final sanitized = requestedName.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
+    final stem = sanitized.toLowerCase().endsWith('.pgn')
+        ? sanitized.substring(0, sanitized.length - 4) : sanitized;
+    if (stem.isEmpty || stem == '.' || stem == '..') throw const FormatException('Nombre no válido.');
+    var file = File('${pgnDirectory.path}/$stem.pgn');
+    for (var copy = 1; await file.exists(); copy++) {
+      file = File('${pgnDirectory.path}/${stem}_$copy.pgn');
+    }
+    // Reserve the destination exclusively so concurrent imports cannot overwrite it.
+    await file.create(exclusive: true);
+    try {
+      await _writeAtomically(file, '$content\n');
+      await _remember(file.path);
+    } catch (_) {
+      if (await file.exists()) await file.delete();
+      rethrow;
+    }
+    return PgnDatabase(name: file.uri.pathSegments.last, path: file.path, games: games);
   }
 
   Future<PgnDatabase?> importPgn() async {

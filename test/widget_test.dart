@@ -39,6 +39,15 @@ void main() {
     }
   });
 
+  testWidgets('el perfil se abre desde la navegación principal', (tester) async {
+    await tester.pumpWidget(ChadApp(repertoireLoader: () async => []));
+    await advanceUi(tester);
+    await tester.tap(find.byTooltip('Perfil'));
+    await advanceUi(tester);
+    expect(find.text('Usuario de Lichess'), findsOneWidget);
+    expect(find.text('Usuario de Chess.com'), findsOneWidget);
+  });
+
   testWidgets('el tablero y sus controles caben en horizontal', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(720, 360);

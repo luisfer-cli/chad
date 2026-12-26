@@ -13,6 +13,35 @@ class _FailingRemoveStore extends DatabaseStore {
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
+  test('importa descargas en bases nuevas sin sobrescribir archivos existentes', () async {
+    final directory = await Directory.systemTemp.createTemp('chad_profile_');
+    addTearDown(() => directory.delete(recursive: true));
+    final store = DatabaseStore(documentsDirectory: () async => directory);
+    const game = '[Event "Una"]\n[White "A"]\n[Black "B"]\n\n1. e4 {nota} *';
+    final first = await store.importPgnText('lichess_alice', game);
+    final second = await store.importPgnText('lichess_alice', '$game\n\n$game');
+    expect(first.path, isNot(second.path));
+    expect(await File(first.path).readAsString(), contains('{nota}'));
+    expect(second.games, hasLength(2));
+    expect((await store.recent()).map((item) => item.path), containsAll([first.path, second.path]));
+    await expectLater(store.importPgnText('vacío', 'no es un PGN'), throwsFormatException);
+    expect((await store.recent()), hasLength(2));
+  });
+
+  test('agrega un PGN completo conservando la posición y variantes', () async {
+    final directory = await Directory.systemTemp.createTemp('chad_append_');
+    addTearDown(() => directory.delete(recursive: true));
+    const existing = '[Event "Anterior"]\n\n1. d4 *';
+    const raw = '[Event "Importada"]\n[SetUp "1"]\n[FEN "8/8/8/8/8/8/4k3/6K1 b - - 0 1"]\n\n1... Kd3 {idea} *';
+    final file = File('${directory.path}/base.pgn');
+    await file.writeAsString(existing);
+    final db = PgnDatabase(name: 'base.pgn', path: file.path, games: PgnGame.parseAll(existing));
+    final result = await DatabaseStore().appendPgn(db, raw);
+    expect(result.games, hasLength(2));
+    expect(result.games.last.raw, raw);
+    expect(await file.readAsString(), contains('[FEN "8/8/8/8/8/8/4k3/6K1 b - - 0 1"]'));
+  });
+
   test('selección por índice conserva duplicados y copia PGN íntegros', () async {
     final directory = await Directory.systemTemp.createTemp('chad_bulk_');
     addTearDown(() => directory.delete(recursive: true));

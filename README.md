@@ -25,6 +25,10 @@ CHAD está pensado para importar, explorar, buscar, combinar y editar partidas P
 - El separador de partidas del lector actual se basa en cabeceras `Event`; algunos PGN sin esa cabecera o con estructuras inusuales requieren revisión antes de editarlos.
 - En «Problemas» se pueden importar conjuntos PGN independientes para repetirlos con el método del pájaro carpintero. Cada partida debe tener cabecera `Event`, comenzar en la posición del problema (mediante `SetUp`/`FEN` cuando corresponda) y contener una solución legal. El turno de esa posición es el bando que resuelve; se aceptan las variantes legales registradas. Cada conjunto guarda una copia de sus problemas y su progreso, sin modificar el PGN importado. Al completar una ronda se puede iniciar la siguiente, reduciendo el plazo a la mitad hasta llegar a un día. La proyección y los pendientes se muestran dentro de la aplicación; **las notificaciones del sistema todavía no están implementadas**.
 
+- En «Perfil» se guardan los nombres públicos de Lichess y Chess.com y se descargan las partidas disponibles mediante sus API públicas, sin pedir contraseñas. Cada servicio se guarda en una base PGN nueva; repetir la descarga crea otra copia y no elimina duplicados. Se descargan archivos completos en memoria, por lo que los historiales muy grandes pueden superar la capacidad del dispositivo. Las API pueden limitar solicitudes o excluir información privada.
+
+- El tablero libre permite importar una partida PGN o posición FEN del portapapeles, o la última partida pública de los usuarios configurados en Perfil. Si hay cambios sin guardar, pide confirmación antes de reemplazarlos. Las partidas importadas se guardan con sus cabeceras, posición inicial, comentarios y variantes.
+
 ## Compilación
 
 El proyecto usa Flutter. GitHub Actions prepara Flutter y Android SDK y publica un APK como artefacto en cada ejecución manual o cambio a `main`. Cada push a `main` también crea una GitHub Release de prueba (`main-<número de ejecución>`) con el APK adjunto. Para crear una Release de versión, crea y publica un tag, por ejemplo `v0.1.0`:
