@@ -150,6 +150,7 @@ class _BoardSquare extends StatelessWidget {
       button: onTap != null, selected: selected,
       label: '${square.name}, $description${legalTarget ? ', destino legal' : ''}',
       child: Material(
+        key: ValueKey('board-square-${square.name}'),
         color: selected ? colors.selectedSquare : light ? colors.lightSquare : colors.darkSquare,
         child: InkWell(onTap: onTap, child: LayoutBuilder(builder: (context, constraints) => Stack(children: [
           if (legalTarget) Center(child: ExcludeSemantics(child: DecoratedBox(

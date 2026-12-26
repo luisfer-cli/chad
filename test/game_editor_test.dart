@@ -130,7 +130,8 @@ void main() {
     expect(find.text('2. Nc3'), findsOneWidget);
     expect(tester.getTopLeft(find.text('2. Nc3')).dx,
       greaterThan(tester.getTopLeft(find.text('1... c5')).dx));
-    expect(find.bySemanticsLabel('Variante nivel 2'), findsOneWidget);
+    expect(find.byWidgetPredicate((widget) => widget is Icon &&
+      widget.semanticLabel == 'Variante nivel 2'), findsOneWidget);
   });
 
   testWidgets('el árbol se desplaza a la posición actual en partidas largas', (tester) async {

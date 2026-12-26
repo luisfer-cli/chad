@@ -89,9 +89,7 @@ void main() {
     Widget themed(AppAccent accent) => MaterialApp(theme: AppTheme.light(accent),
       home: Scaffold(body: ChessBoard(position: chess.Chess.initial)));
     Color squareColor() {
-      final square = find.bySemanticsLabel('a8, torre negra');
-      final material = find.descendant(of: square, matching: find.byType(Material)).first;
-      return tester.widget<Material>(material).color!;
+      return tester.widget<Material>(find.byKey(const ValueKey('board-square-a8'))).color!;
     }
     await tester.pumpWidget(themed(AppAccent.green));
     final initial = squareColor();
