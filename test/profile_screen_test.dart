@@ -66,7 +66,7 @@ void main() {
     expect(store.names, ['lichess_Alice', 'chesscom_Bob']);
     expect(find.text('lichess_Alice.pgn'), findsOneWidget);
     await tester.scrollUntilVisible(find.text('chesscom_Bob.pgn'), 200,
-      scrollable: find.byType(Scrollable).last);
+      scrollable: find.descendant(of: find.byType(ListView), matching: find.byType(Scrollable)).first);
     expect(find.text('chesscom_Bob.pgn'), findsOneWidget);
   });
 
