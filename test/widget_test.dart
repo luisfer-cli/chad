@@ -2,6 +2,7 @@ import 'dart:ui';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:chad/main.dart';
 import 'package:chad/features/board/chess_board.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -19,6 +20,23 @@ void main() {
 
     expect(find.text('Chess Advanced Databases'), findsOneWidget);
     expect(find.text('CHAD'), findsOneWidget);
+  });
+
+  testWidgets('los nombres de navegación caben en una línea en horizontal', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(720, 360);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(ChadApp(repertoireLoader: () async => []));
+    await advanceUi(tester);
+    final rail = find.byType(NavigationRail);
+    expect(tester.getSize(rail).width, greaterThanOrEqualTo(112));
+    for (final label in ['Biblioteca', 'Tablero', 'Repertorio', 'Ajustes']) {
+      final text = find.descendant(of: rail, matching: find.text(label));
+      final richText = find.descendant(of: text, matching: find.byType(RichText));
+      final paragraph = tester.renderObject<RenderParagraph>(richText.first);
+      expect(paragraph.size.height, lessThanOrEqualTo(paragraph.preferredLineHeight * 1.1), reason: label);
+    }
   });
 
   testWidgets('el tablero y sus controles caben en horizontal', (tester) async {

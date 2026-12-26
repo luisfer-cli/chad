@@ -2,11 +2,10 @@ import 'dart:math' as math;
 
 import 'package:dartchess/dartchess.dart' as chess;
 import 'package:flutter/material.dart';
-import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
 
 import '../../models/board_annotations.dart';
 import '../../services/position_search.dart';
-import 'annotation_list.dart';
+import '../../theme/board_colors.dart';
 import 'chess_board.dart';
 
 enum _BoardTool { move, arrow, square }
@@ -61,8 +60,12 @@ class _GameEditorState extends State<GameEditor> {
   int? _selected;
   bool _flipped = false;
   bool _invalid = false;
+  bool _hideFuture = false;
   _BoardTool _tool = _BoardTool.move;
   chess.CommentShapeColor _color = chess.CommentShapeColor.green;
+  final _arrowLink = LayerLink();
+  final _squareLink = LayerLink();
+  OverlayEntry? _colorPalette;
   final List<_EditorSnapshot> _history = [];
   int _historyIndex = 0;
   int _treeRevision = 0;
@@ -111,7 +114,32 @@ class _GameEditorState extends State<GameEditor> {
   @override
   void dispose() {
     widget.controller?._addLine = null;
+    _colorPalette?.remove();
+    _colorPalette?.dispose();
     super.dispose();
+  }
+
+  void _selectTool(_BoardTool tool) {
+    final closePalette = tool == _tool && _colorPalette != null;
+    _colorPalette?.remove();
+    _colorPalette?.dispose();
+    _colorPalette = null;
+    setState(() { _tool = tool; _selected = null; });
+    if (tool == _BoardTool.move || closePalette) return;
+    final link = tool == _BoardTool.arrow ? _arrowLink : _squareLink;
+    _colorPalette = OverlayEntry(builder: (context) => Positioned(
+      left: 0, top: 0,
+      child: CompositedTransformFollower(
+        link: link, showWhenUnlinked: false,
+        targetAnchor: Alignment.topCenter, followerAnchor: Alignment.bottomCenter,
+        offset: const Offset(0, -4),
+        child: _AnnotationPalette(color: _color, onSelect: (color) {
+          setState(() => _color = color);
+          _colorPalette?.markNeedsBuild();
+        }),
+      ),
+    ));
+    Overlay.of(context).insert(_colorPalette!);
   }
 
   bool _addEngineLine(String fen, List<String> moves) {
@@ -484,11 +512,18 @@ class _GameEditorState extends State<GameEditor> {
           onPressed: _comments.any((comment) => comment.replaceAll(RegExp(r'\[%[^\]]+\]'), '').trim().isNotEmpty)
             ? _showComments : null,
           icon: const Icon(Icons.comment)),
+        IconButton(
+          tooltip: _hideFuture ? 'Mostrar jugadas siguientes' : 'Ocultar jugadas siguientes',
+          isSelected: _hideFuture,
+          onPressed: () => setState(() => _hideFuture = !_hideFuture),
+          icon: const Icon(Icons.visibility_outlined),
+          selectedIcon: const Icon(Icons.visibility_off),
+        ),
         ...widget.toolbarActions,
       ]),
     ]);
     chess.NormalMove? engineMove;
-    if (widget.engineMove != null) {
+    if (!_hideFuture && widget.engineMove != null) {
       try {
         final move = chess.NormalMove.fromUci(widget.engineMove!);
         if (_current.position.isLegal(move)) engineMove = move;
@@ -496,15 +531,12 @@ class _GameEditorState extends State<GameEditor> {
     }
     final suggestedMove = engineMove;
     final details = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      if (widget.analysis != null) widget.analysis!,
-      if (shapes.isNotEmpty) AnnotationList(shapes: shapes,
-        onRemove: widget.readOnly || _invalid ? null : _toggleShape),
-
+      if (!_hideFuture && widget.analysis != null) widget.analysis!,
       const SizedBox(height: 8),
       Card(key: const ValueKey('move-tree-panel'), clipBehavior: Clip.antiAlias,
         child: ConstrainedBox(constraints: BoxConstraints(maxHeight: math.min(MediaQuery.sizeOf(context).height * .35, 320)),
           child: _MoveTreePanel(root: _root, current: _current, revision: _treeRevision,
-            moveText: _moveText, onSelect: _go,
+            moveText: _moveText, onSelect: _go, hideFuture: _hideFuture,
             onActions: widget.readOnly || _invalid ? null : _moveActions))),
       if (!widget.readOnly && !_invalid && _current.parent != null)
         Align(alignment: AlignmentDirectional.centerStart, child: IconButton(
@@ -545,9 +577,9 @@ class _GameEditorState extends State<GameEditor> {
                 color: _current.position.turn == chess.Side.white ? Colors.white : Colors.black,
                 border: Border.all(color: Theme.of(context).colorScheme.outline))),
           ),
-          IconButton(tooltip: 'Siguiente', onPressed: _current.children.isEmpty ? null : () => _go(_current.children.first),
+          IconButton(tooltip: 'Siguiente', onPressed: _hideFuture || _current.children.isEmpty ? null : () => _go(_current.children.first),
             icon: const Icon(Icons.chevron_right)),
-          IconButton(tooltip: 'Ir al final de la línea', onPressed: _current.children.isEmpty ? null : _goLast,
+          IconButton(tooltip: 'Ir al final de la línea', onPressed: _hideFuture || _current.children.isEmpty ? null : _goLast,
             icon: const Icon(Icons.last_page)),
           ]),
           Wrap(alignment: WrapAlignment.center, children: [
@@ -557,27 +589,21 @@ class _GameEditorState extends State<GameEditor> {
                 (_BoardTool.arrow, 'Dibujar flecha', Icons.north_east),
                 (_BoardTool.square, 'Marcar casilla', Icons.crop_square),
               ])
-                IconButton(
-                  tooltip: option.$2, isSelected: _tool == option.$1,
-                  onPressed: () => setState(() { _tool = option.$1; _selected = null; }),
-                  icon: Icon(option.$3),
-                  selectedIcon: Icon(option.$3, color: Theme.of(context).colorScheme.primary),
+                CompositedTransformTarget(
+                  link: option.$1 == _BoardTool.arrow ? _arrowLink :
+                    option.$1 == _BoardTool.square ? _squareLink : LayerLink(),
+                  child: IconButton(
+                    tooltip: option.$2, isSelected: _tool == option.$1,
+                    onPressed: () => _selectTool(option.$1),
+                    icon: Icon(option.$3),
+                    selectedIcon: Icon(option.$3, color: Theme.of(context).colorScheme.primary),
+                  ),
                 ),
             IconButton(tooltip: 'Girar tablero', onPressed: () => setState(() => _flipped = !_flipped),
               icon: const Icon(Icons.rotate_90_degrees_ccw)),
           ]),
         ]),
-        if (!widget.readOnly && !_invalid && _tool != _BoardTool.move) ...[
-          DropdownButton<chess.CommentShapeColor>(value: _color,
-            items: const [
-              DropdownMenuItem(value: chess.CommentShapeColor.green, child: Text('Verde')),
-              DropdownMenuItem(value: chess.CommentShapeColor.red, child: Text('Rojo')),
-              DropdownMenuItem(value: chess.CommentShapeColor.yellow, child: Text('Amarillo')),
-              DropdownMenuItem(value: chess.CommentShapeColor.blue, child: Text('Azul')),
-            ], onChanged: (value) { if (value != null) setState(() => _color = value); }),
-          Text(_tool == _BoardTool.arrow ? 'Toca el origen y después el destino de la flecha.' :
-            'Toca una casilla para marcarla o quitar la marca.'),
-        ]
+
       ]);
       return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         if (_invalid) const Padding(padding: EdgeInsets.only(bottom: 8), child: Text(
@@ -602,130 +628,94 @@ class _GameEditorState extends State<GameEditor> {
   }
 }
 
-class _MoveTreePanel extends StatefulWidget {
-  const _MoveTreePanel({required this.root, required this.current, required this.revision,
-    required this.moveText, required this.onSelect, this.onActions});
-  final _Node root, current;
-  final int revision;
-  final String Function(_Node) moveText;
-  final ValueChanged<_Node> onSelect;
-  final ValueChanged<_Node>? onActions;
+class _AnnotationPalette extends StatelessWidget {
+  const _AnnotationPalette({required this.color, required this.onSelect});
+  final chess.CommentShapeColor color;
+  final ValueChanged<chess.CommentShapeColor> onSelect;
 
   @override
-  State<_MoveTreePanel> createState() => _MoveTreePanelState();
-}
-
-class _MoveTreePanelState extends State<_MoveTreePanel> {
-  final _scroll = ItemScrollController();
-  final _positions = ItemPositionsListener.create();
-  late List<(_Node, _Node?, int)> _rows;
-  late Map<_Node, int> _indexes;
-
-  @override
-  void initState() {
-    super.initState();
-    _updateRows();
-  }
-
-  @override
-  void didUpdateWidget(covariant _MoveTreePanel oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    final changed = oldWidget.revision != widget.revision || !identical(oldWidget.root, widget.root);
-    if (changed) _updateRows();
-    if (changed || !identical(oldWidget.current, widget.current)) _ensureCurrentVisible();
-  }
-
-  List<(_Node, _Node?, int)> _flatten(_Node root) {
-    final rows = <(_Node, _Node?, int)>[];
-    final pending = <(_Node, int)>[];
-    if (root.children.isNotEmpty) pending.add((root.children.first, 0));
-    while (pending.isNotEmpty) {
-      final (first, depth) = pending.removeLast();
-      final white = first.parent!.position.turn == chess.Side.white;
-      final second = white && first.children.isNotEmpty ? first.children.first : null;
-      rows.add((first, second, depth));
-      final last = second ?? first;
-      if (last.children.isNotEmpty) pending.add((last.children.first, depth));
-      if (second != null) {
-        for (final alternate in first.children.skip(1).toList().reversed) {
-          pending.add((alternate, depth + 1));
-        }
-      }
-      if (identical(first, first.parent!.children.first)) {
-        for (final alternate in first.parent!.children.skip(1).toList().reversed) {
-          pending.add((alternate, depth + 1));
-        }
-      }
-    }
-    return rows;
-  }
-
-  void _updateRows() {
-    _rows = _flatten(widget.root);
-    _indexes = {widget.root: 0};
-    for (var i = 0; i < _rows.length; i++) {
-      _indexes[_rows[i].$1] = i + 1;
-      final second = _rows[i].$2;
-      if (second != null) _indexes[second] = i + 1;
-    }
-  }
-
-  int _currentIndex() => _indexes[widget.current] ?? 0;
-
-  void _ensureCurrentVisible() {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_scroll.isAttached) return;
-      final index = _currentIndex();
-      final visible = _positions.itemPositions.value.any((item) =>
-        item.index == index && item.itemLeadingEdge >= 0 && item.itemTrailingEdge <= 1);
-      if (!visible) _scroll.jumpTo(index: index, alignment: 0.15);
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) => Semantics(
-    label: 'Árbol de jugadas',
-    child: ScrollablePositionedList.builder(
-      key: const ValueKey('move-tree-list'),
-      itemScrollController: _scroll, itemPositionsListener: _positions,
-      shrinkWrap: true, initialScrollIndex: _currentIndex(),
-      itemCount: _rows.length + 1,
-      itemBuilder: (context, index) {
-        if (index == 0) return _TreeMoveButton(
-          label: 'Inicio', fullLabel: 'Inicio', selected: identical(widget.root, widget.current),
-          onTap: () => widget.onSelect(widget.root));
-        final (first, second, depth) = _rows[index - 1];
-        return _MoveTreeRow(first: first, second: second, depth: depth, current: widget.current,
-          moveText: widget.moveText, onSelect: widget.onSelect, onActions: widget.onActions);
-      },
-    ),
+  Widget build(BuildContext context) => Material(
+    elevation: 4,
+    borderRadius: BorderRadius.circular(12),
+    color: Theme.of(context).colorScheme.surfaceContainerHigh,
+    child: Row(mainAxisSize: MainAxisSize.min, children: [
+      for (final option in [
+        (chess.CommentShapeColor.green, 'Verde'),
+        (chess.CommentShapeColor.red, 'Rojo'),
+        (chess.CommentShapeColor.yellow, 'Amarillo'),
+        (chess.CommentShapeColor.blue, 'Azul'),
+      ])
+        IconButton(
+          tooltip: 'Color ${option.$2}',
+          isSelected: color == option.$1,
+          onPressed: () => onSelect(option.$1),
+          icon: Icon(color == option.$1 ? Icons.check_circle : Icons.circle,
+            color: BoardColors.annotation(option.$1)),
+        ),
+    ]),
   );
 }
 
-class _MoveTreeRow extends StatelessWidget {
-  const _MoveTreeRow({required this.first, required this.second, required this.depth, required this.current,
-    required this.moveText, required this.onSelect, this.onActions});
-  final _Node first, current;
-  final _Node? second;
-  final int depth;
+class _MoveTreePanel extends StatelessWidget {
+  const _MoveTreePanel({required this.root, required this.current, required this.revision,
+    required this.moveText, required this.onSelect, required this.hideFuture, this.onActions});
+  final _Node root, current;
+  final int revision;
+  final bool hideFuture;
   final String Function(_Node) moveText;
   final ValueChanged<_Node> onSelect;
   final ValueChanged<_Node>? onActions;
 
   @override
-  Widget build(BuildContext context) => LayoutBuilder(builder: (context, constraints) {
-    final indent = math.min(depth * 16.0, math.max(0.0, constraints.maxWidth - 120));
-    return Padding(padding: EdgeInsetsDirectional.only(start: indent),
-      child: Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: [
-        if (depth > 0) Icon(Icons.subdirectory_arrow_right, semanticLabel: 'Variante nivel $depth'),
-        if (depth * 16.0 > indent) Text('$depth'),
-        _TreeMoveButton(label: moveText(first), fullLabel: moveText(first), selected: identical(first, current),
-          onTap: () => onSelect(first), onLongPress: onActions == null ? null : () => onActions!(first)),
-        if (second != null) _TreeMoveButton(label: moveText(second!).split(' ').last,
-          fullLabel: moveText(second!), selected: identical(second, current),
-          onTap: () => onSelect(second!), onLongPress: onActions == null ? null : () => onActions!(second!)),
-      ]));
-  });
+  Widget build(BuildContext context) {
+    final path = <_Node>{};
+    for (var node = current; node.parent != null; node = node.parent!) {
+      path.add(node);
+    }
+    final items = <Widget>[
+      _TreeMoveButton(label: 'Inicio', fullLabel: 'Inicio',
+        selected: identical(root, current), onTap: () => onSelect(root)),
+    ];
+
+    void addLine(_Node node, {bool variation = false}) {
+      if (variation) items.add(const Text('('));
+      var first = true;
+      while (true) {
+        if (hideFuture && !path.contains(node)) break;
+        final white = node.parent!.position.turn == chess.Side.white;
+        final full = moveText(node);
+        final label = white || first ? full : full.substring(full.indexOf(' ') + 1);
+        items.add(_TreeMoveButton(label: label, fullLabel: full,
+          selected: identical(node, current), onTap: () => onSelect(node),
+          onLongPress: onActions == null ? null : () => onActions!(node)));
+        if (!hideFuture && identical(node, node.parent!.children.first)) {
+          for (final alternate in node.parent!.children.skip(1)) {
+            addLine(alternate, variation: true);
+          }
+        }
+        if (node.children.isEmpty) break;
+        node = hideFuture
+          ? node.children.firstWhere((child) => path.contains(child), orElse: () => node.children.first)
+          : node.children.first;
+        first = false;
+      }
+      if (variation) items.add(const Text(')'));
+    }
+
+    if (root.children.isNotEmpty) {
+      if (hideFuture) {
+        final start = root.children.where(path.contains);
+        if (start.isNotEmpty) addLine(start.first);
+      } else {
+        addLine(root.children.first);
+      }
+    }
+    return Semantics(label: 'Árbol de jugadas', child: SingleChildScrollView(
+      key: const ValueKey('move-tree-list'),
+      child: Padding(padding: const EdgeInsets.all(4),
+        child: Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: items)),
+    ));
+  }
 }
 
 class _TreeMoveButton extends StatelessWidget {

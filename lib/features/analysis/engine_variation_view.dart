@@ -29,15 +29,16 @@ class _EngineVariationViewState extends State<EngineVariationView> {
       displayed = '${full.substring(0, boundary > 0 ? boundary : _previewLimit - 1)}…';
     }
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Wrap(spacing: 12, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+      Wrap(spacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
         if (line.evaluation != null) Semantics(label: 'Evaluación desde el turno actual: ${line.evaluation}',
-          child: ExcludeSemantics(child: Chip(
-            visualDensity: VisualDensity.compact,
-            backgroundColor: theme.colorScheme.secondaryContainer,
-            label: Text(line.evaluation!, style: theme.textTheme.titleSmall),
+          child: ExcludeSemantics(child: DecoratedBox(
+            decoration: BoxDecoration(color: theme.colorScheme.secondaryContainer,
+              borderRadius: BorderRadius.circular(6)),
+            child: Padding(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              child: Text(line.evaluation!, style: theme.textTheme.titleSmall)),
           ))),
         Semantics(label: 'Variante ${line.index}: ${line.san.first}',
-          child: ExcludeSemantics(child: Text(line.san.first, style: theme.textTheme.titleLarge))),
+          child: ExcludeSemantics(child: Text(line.san.first, style: theme.textTheme.titleMedium))),
         if (canExpand) Semantics(
           expanded: _expanded,
           child: IconButton(
@@ -53,8 +54,7 @@ class _EngineVariationViewState extends State<EngineVariationView> {
         ),
       ]),
       if (line.san.length > 1) ...[
-        const SizedBox(height: 4),
-        Text(displayed, style: theme.textTheme.bodyMedium),
+        Text(displayed, style: theme.textTheme.bodySmall),
       ],
     ]);
   }

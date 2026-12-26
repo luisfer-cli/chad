@@ -22,6 +22,7 @@ import 'services/position_search_task.dart';
 import 'services/game_search_task.dart';
 import 'services/duplicate_search.dart';
 import 'services/repertoire_store.dart';
+import 'services/review_progress.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -148,6 +149,11 @@ class _ChadHomePageState extends State<ChadHomePage> {
     final size = MediaQuery.sizeOf(context);
     // A tall window keeps bottom navigation, even when its width is tablet-sized.
     final wide = size.width >= 600 && size.width > size.height;
+    // Leave room for complete labels and grow with the user's text size while
+    // preserving space for the current module on smaller landscape windows.
+    final labelScale = (MediaQuery.textScalerOf(context).scale(14) / 14).clamp(1.0, 3.0);
+    final railWidth = wide ? (112.0 * labelScale).clamp(112.0, size.width * .35).toDouble() : 0.0;
+    final railHeight = 360.0 * labelScale;
     return Scaffold(
       appBar: AppBar(
         title: Text(_section == 1 ? 'Tablero' : 'CHAD'),
@@ -160,10 +166,11 @@ class _ChadHomePageState extends State<ChadHomePage> {
         ],
       ),
       body: Row(children: [
-        SizedBox(width: wide ? 80 : 0, child: wide ? LayoutBuilder(builder: (context, constraints) =>
+        SizedBox(width: wide ? railWidth : 0, child: wide ? LayoutBuilder(builder: (context, constraints) =>
           SingleChildScrollView(child: SizedBox(
-          height: constraints.maxHeight < 360 ? 360 : constraints.maxHeight,
+          height: constraints.maxHeight < railHeight ? railHeight : constraints.maxHeight,
           child: NavigationRail(
+          minWidth: railWidth,
           selectedIndex: _section,
           labelType: NavigationRailLabelType.all,
           onDestinationSelected: (index) => setState(() {
@@ -416,6 +423,7 @@ class _GameListScreenState extends State<GameListScreen> {
   bool _selecting = false;
   bool _busy = false;
   String? _partialWarning;
+  ReviewProgress? _reviewProgress;
   final Set<int> _selected = {};
   Future<Map<String, Object>>? _positionResults;
   Set<int>? _positionMatches;
@@ -437,6 +445,7 @@ class _GameListScreenState extends State<GameListScreen> {
   void initState() {
     super.initState();
     _visibleGames = _allGames();
+    _loadReviewProgress();
     _startPositionSearch();
   }
 
@@ -456,11 +465,32 @@ class _GameListScreenState extends State<GameListScreen> {
       if (oldWidget.database != widget.database) {
         _selected.clear(); _selecting = false; _partialWarning = null;
         _positionCache.clear();
+        _reviewProgress = null;
+        _loadReviewProgress();
         _visibleGames = [];
         _startGameSearch();
       }
       _startPositionSearch();
     }
+  }
+
+  Future<void> _loadReviewProgress() async {
+    final database = widget.database;
+    final progress = await ReviewProgress.load(database);
+    if (mounted && identical(widget.database, database)) setState(() => _reviewProgress = progress);
+  }
+
+  Future<void> _openReview(int index, {String? initialFen}) async {
+    final database = widget.database;
+    final game = database.games[index];
+    await ReviewProgress.save(database, index, initialFen);
+    if (!mounted || !identical(widget.database, database)) return;
+    setState(() => _reviewProgress = ReviewProgress(index, initialFen));
+    await Navigator.of(context).push(MaterialPageRoute(builder: (_) => GameReviewScreen(
+      game: game, initialFen: initialFen,
+      onPositionChanged: (fen) => ReviewProgress.save(database, index, fen),
+    )));
+    if (mounted && identical(widget.database, database)) await _loadReviewProgress();
   }
 
   List<(int, PgnGame)> _allGames() => List.generate(widget.database.games.length,
@@ -982,6 +1012,13 @@ class _GameListScreenState extends State<GameListScreen> {
             _startGameSearch();
           }, child: const Text('Quitar filtros')),
         ]),
+        if (_reviewProgress != null && !_selecting)
+          ListTile(
+            leading: const Icon(Icons.bookmark_outline),
+            title: const Text('Continuar revisión'),
+            subtitle: Text('${widget.database.games[_reviewProgress!.index].white} – ${widget.database.games[_reviewProgress!.index].black}'),
+            onTap: () => _openReview(_reviewProgress!.index, initialFen: _reviewProgress!.fen),
+          ),
         if (_selecting) Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: [
           Padding(padding: const EdgeInsets.symmetric(horizontal: 12), child: Text('${_selected.length} seleccionadas')),
           TextButton(onPressed: _busy || _searching || _searchIncomplete ||
@@ -1089,9 +1126,7 @@ class _GameListScreenState extends State<GameListScreen> {
                   ),
                   onTap: _selecting ? (_busy ? null : () => setState(() {
                     if (!_selected.add(originalIndex)) _selected.remove(originalIndex);
-                  })) : () => Navigator.of(context).push(MaterialPageRoute(
-                    builder: (_) => GameReviewScreen(game: game, initialFen: widget.positionFilter),
-                  )),
+                  })) : () => _openReview(originalIndex, initialFen: widget.positionFilter),
                 );
               },
             );

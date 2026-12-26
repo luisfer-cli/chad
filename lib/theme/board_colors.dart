@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:dartchess/dartchess.dart' as chess;
 
 import '../services/app_settings.dart';
 
@@ -9,6 +10,13 @@ class BoardColors extends ThemeExtension<BoardColors> {
   final Color lightSquare;
   final Color darkSquare;
   final Color selectedSquare;
+
+  static Color annotation(chess.CommentShapeColor color) => switch (color) {
+    chess.CommentShapeColor.green => const Color(0xFF00853D),
+    chess.CommentShapeColor.red => const Color(0xFFCF2525),
+    chess.CommentShapeColor.yellow => const Color(0xFFC58B00),
+    chess.CommentShapeColor.blue => const Color(0xFF0065C8),
+  };
 
   static const coordinateInk = Color(0xFF000000);
   static const selectionOutline = Color(0xFF17251E);

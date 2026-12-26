@@ -16,9 +16,10 @@ import 'practice_screen.dart';
 import 'full_game_analysis_screen.dart';
 
 class GameReviewScreen extends StatefulWidget {
-  const GameReviewScreen({required this.game, this.initialFen, super.key});
+  const GameReviewScreen({required this.game, this.initialFen, this.onPositionChanged, super.key});
   final PgnGame game;
   final String? initialFen;
+  final ValueChanged<String>? onPositionChanged;
 
   @override
   State<GameReviewScreen> createState() => _GameReviewScreenState();
@@ -73,7 +74,10 @@ class _GameReviewScreenState extends State<GameReviewScreen> {
       StockfishPanel(position: _position ?? chess.Chess.initial, available: _position != null, builder: (context, toggle, analysis, engineMove) =>
         Card(child: Padding(padding: const EdgeInsets.all(16), child: GameEditor(
           initialPgn: widget.game.raw, initialFen: widget.initialFen, readOnly: true, onChanged: (_) {},
-          onPositionChanged: (position) => setState(() => _position = position),
+          onPositionChanged: (position) {
+            setState(() => _position = position);
+            widget.onPositionChanged?.call(position.fen);
+          },
           analysis: _position == null ? null : analysis,
           engineMove: engineMove,
           toolbarActions: [
@@ -265,11 +269,11 @@ class _StockfishPanelState extends State<StockfishPanel> {
     final analysis = !_enabled ? const SizedBox.shrink() : Card(
       elevation: 0,
       color: theme.colorScheme.surfaceContainerHighest,
-      child: Padding(padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      child: Padding(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           if (lines.isEmpty) Semantics(liveRegion: true, child: Text(_status)),
           for (final line in lines) ...[
-            if (line.index != lines.first.index) const Divider(),
+            if (line.index != lines.first.index) const Divider(height: 12),
             EngineVariationView(
               key: ValueKey('${widget.position.fen}:${line.index}'),
               line: line,

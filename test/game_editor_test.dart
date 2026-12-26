@@ -8,6 +8,27 @@ import 'package:flutter_test/flutter_test.dart';
 void main() {
   const pgn = '[Event "Prueba"]\n[Result "*"]\n\n1. e4 {comentario} e5 (1... c5) 2. Nf3 *';
 
+  testWidgets('modo oculto muestra solo el recorrido y oculta análisis', (tester) async {
+    tester.view.physicalSize = const Size(800, 1200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: SingleChildScrollView(
+      child: GameEditor(initialPgn: pgn, onChanged: (_) {},
+        analysis: const Text('Análisis del motor')),
+    ))));
+    expect(find.text('('), findsOneWidget);
+    await tester.tap(find.byTooltip('Ocultar jugadas siguientes'));
+    await tester.pumpAndSettle();
+    expect(find.text('1. e4'), findsNothing);
+    expect(find.text('Análisis del motor'), findsNothing);
+    expect(tester.widget<IconButton>(find.byTooltip('Siguiente')).onPressed, isNull);
+    await tester.tap(find.byTooltip('Mostrar jugadas siguientes'));
+    await tester.pumpAndSettle();
+    expect(find.text('1. e4'), findsOneWidget);
+    expect(find.text('Análisis del motor'), findsOneWidget);
+  });
+
   testWidgets('permite navegar por las variantes de una partida existente', (tester) async {
     chess.Position? selected;
     await tester.pumpWidget(MaterialApp(home: Scaffold(body: SingleChildScrollView(
@@ -178,12 +199,38 @@ void main() {
     await tester.pumpWidget(MaterialApp(home: Scaffold(body: SingleChildScrollView(
       child: GameEditor(initialPgn: annotated, readOnly: true, onChanged: (_) {}),
     ))));
-    expect(find.text('Casilla a1, marca roja'), findsOneWidget);
+    var shapes = tester.widget<ChessBoard>(find.byType(ChessBoard)).shapes;
+    expect(shapes.single.from.name, 'a1');
+    expect(shapes.single.color, chess.CommentShapeColor.red);
     await tester.ensureVisible(find.text('1. e4'));
     await tester.tap(find.text('1. e4'));
     await tester.pumpAndSettle();
-    expect(find.text('Casilla a1, marca roja'), findsNothing);
-    expect(find.text('Flecha verde de e2 a e4'), findsOneWidget);
+    shapes = tester.widget<ChessBoard>(find.byType(ChessBoard)).shapes;
+    expect(shapes.single.from.name, 'e2');
+    expect(shapes.single.to.name, 'e4');
+  });
+
+  testWidgets('la paleta flota sin desplazar las herramientas y permite elegir color', (tester) async {
+    tester.view.physicalSize = const Size(800, 1200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    String? changed;
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: SingleChildScrollView(
+      child: GameEditor(onChanged: (value) => changed = value),
+    ))));
+    final tool = find.byTooltip('Marcar casilla');
+    final before = tester.getTopLeft(tool);
+    await tester.tap(tool);
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(tool), before);
+    expect(tester.getBottomLeft(find.byTooltip('Color Rojo')).dy, lessThanOrEqualTo(before.dy));
+    await tester.tap(find.byTooltip('Color Rojo'));
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(tool), before);
+    await tester.tap(find.bySemanticsLabel('e4, vacía'));
+    await tester.pumpAndSettle();
+    expect(changed, contains('[%csl Re4]'));
   });
 
   testWidgets('crea y guarda una marca en la posición inicial', (tester) async {
@@ -220,12 +267,12 @@ void main() {
     await tester.pumpAndSettle();
     expect(changed, contains('[%cal Ge2e4]'));
     expect(changed, contains('comentario'));
-    expect(find.text('Flecha verde de e2 a e4'), findsOneWidget);
+    expect(tester.widget<ChessBoard>(find.byType(ChessBoard)).shapes, hasLength(1));
     await tester.tap(find.byTooltip('Girar tablero'));
     await tester.pumpAndSettle();
-    expect(find.text('Flecha verde de e2 a e4'), findsOneWidget);
-    await tester.ensureVisible(find.byTooltip('Quitar Flecha verde de e2 a e4'));
-    await tester.tap(find.byTooltip('Quitar Flecha verde de e2 a e4'));
+    expect(tester.widget<ChessBoard>(find.byType(ChessBoard)).shapes, hasLength(1));
+    await tester.tap(find.bySemanticsLabel('e2, vacía'));
+    await tester.tap(find.bySemanticsLabel('e4, peón blanco'));
     await tester.pumpAndSettle();
     expect(changed, isNot(contains('[%cal Ge2e4]')));
     expect(changed, contains('comentario'));
