@@ -1,5 +1,6 @@
 import 'package:dartchess/dartchess.dart' as chess;
 import 'package:flutter/material.dart';
+import '../board/eco_label.dart';
 
 import '../../models/pgn_database.dart';
 import '../../services/database_store.dart';
@@ -105,6 +106,7 @@ class _OpeningExplorerScreenState extends State<OpeningExplorerScreen> {
           label: Text(_database == null ? 'Elegir base de referencia' : 'Base: ${_database!.name}')),
         Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 480),
           child: ChessBoard(position: _position))),
+        EcoLabel(positions: [_position, ..._history.reversed]),
         Align(alignment: Alignment.centerLeft, child: TextButton.icon(
           onPressed: _history.isEmpty ? null : _back,
           icon: const Icon(Icons.arrow_back), label: const Text('Posición anterior'))),

@@ -6,12 +6,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart' show compute;
 
 import 'features/analysis/game_review_screen.dart';
-import 'features/analysis/repertoire_screen.dart';
-import 'features/analysis/woodpecker_screen.dart';
 import 'features/board/free_board_screen.dart';
 import 'features/library/create_game_screen.dart';
 import 'features/library/game_filter_screen.dart';
+import 'features/library/game_statistics_screen.dart';
 import 'features/library/indexed_database_screen.dart';
+import 'features/library/library_overview.dart';
+import 'features/library/game_list_widgets.dart';
 import 'features/library/saved_filters_screen.dart';
 import 'features/library/trash_screen.dart';
 import 'features/settings/settings_screen.dart';
@@ -87,8 +88,8 @@ class _ChadHomePageState extends State<ChadHomePage> {
   bool _importing = false;
   int _selectedTab = 0;
   int _section = 0;
-  int _repertoireRefresh = 0;
-  bool _loading = true;
+  bool _showDatabase = false;
+  LibraryLoadStatus _libraryStatus = LibraryLoadStatus.loading;
   String? _error;
   String? _positionFilter;
 
@@ -101,9 +102,12 @@ class _ChadHomePageState extends State<ChadHomePage> {
   Future<void> _refreshRecent() async {
     try {
       final recent = await _store.recentSummaries();
-      if (mounted) setState(() { _recent = recent; _loading = false; });
-    } catch (error) {
-      if (mounted) setState(() { _error = '$error'; _loading = false; });
+      if (mounted) setState(() {
+        _recent = recent;
+        _libraryStatus = LibraryLoadStatus.ready;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _libraryStatus = LibraryLoadStatus.failed);
     }
   }
 
@@ -128,33 +132,27 @@ class _ChadHomePageState extends State<ChadHomePage> {
     }
   }
 
-  Future<void> _browseIndexed() async {
-    if (_recent.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Importa una base PGN primero.')));
-      return;
-    }
+  Future<void> _browseIndexed(List<RecentDatabase> databases) async {
     final selected = await showDialog<RecentDatabase>(context: context, builder: (context) => SimpleDialog(
       title: const Text('Explorar base indexada'),
-      children: [for (final item in _recent) SimpleDialogOption(
+      children: [for (final item in databases) SimpleDialogOption(
         onPressed: () => Navigator.pop(context, item), child: Text(item.name))],
     ));
     if (!mounted || selected == null) return;
     await Navigator.of(context).push(MaterialPageRoute(builder: (_) => IndexedDatabaseScreen(database: selected)));
   }
 
-  Future<void> _chooseRecentDatabase() async {
-    final choices = _recent.where((item) => !_tabs.any((tab) => tab.path == item.path)).toList();
-    if (choices.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text('No hay otras bases recientes. Importa o crea una base.')));
-      return;
-    }
-    final selected = await showDialog<RecentDatabase>(context: context, builder: (context) => SimpleDialog(
-      title: const Text('Abrir otra base'),
-      children: [for (final item in choices) SimpleDialogOption(
-        onPressed: () => Navigator.pop(context, item), child: Text(item.name))],
-    ));
-    if (selected != null && mounted) await _openRecent(selected);
+  Future<void> _openTrash() async {
+    final restored = await Navigator.of(context).push<PgnDatabase>(
+      MaterialPageRoute(builder: (_) => const TrashScreen()));
+    if (!mounted || restored == null) return;
+    _open(restored);
+    await _refreshRecent();
+  }
+
+  void _showOverview() {
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() => _showDatabase = false);
   }
 
   void _open(PgnDatabase database) {
@@ -162,6 +160,7 @@ class _ChadHomePageState extends State<ChadHomePage> {
     setState(() {
       _selectedTab = existing < 0 ? _tabs.length : existing;
       if (existing < 0) { _tabs.add(database); } else { _tabs[existing] = database; }
+      _showDatabase = true;
       _section = 0;
     });
   }
@@ -180,9 +179,9 @@ class _ChadHomePageState extends State<ChadHomePage> {
     try {
       final database = await _store.createDatabase(name);
       await _refreshRecent();
-      _open(database);
-    } catch (error) {
-      if (mounted) setState(() => _error = 'No se pudo crear la base: $error');
+      if (mounted) _open(database);
+    } catch (_) {
+      if (mounted) setState(() => _error = 'No se pudo crear la base. Comprueba el nombre e inténtalo de nuevo.');
     }
   }
 
@@ -214,7 +213,15 @@ class _ChadHomePageState extends State<ChadHomePage> {
 
   @override
   Widget build(BuildContext context) {
-    final hasDatabase = _tabs.isNotEmpty && _selectedTab < _tabs.length;
+    final viewingDatabase = _section == 0 && _showDatabase && _tabs.isNotEmpty;
+    final libraryOpenPaths = {for (final database in _tabs) database.path};
+    final libraryDatabases = [
+      for (final database in _tabs) RecentDatabase(name: database.name,
+        path: database.path, gameCount: database.games.length),
+      for (final database in _recent)
+        if (!libraryOpenPaths.contains(database.path)) database,
+    ];
+    final canOpen = !_importing && _openingRecent == null;
     final size = MediaQuery.sizeOf(context);
     // A tall window keeps bottom navigation, even when its width is tablet-sized.
     final wide = size.width >= 600 && size.width > size.height;
@@ -223,21 +230,22 @@ class _ChadHomePageState extends State<ChadHomePage> {
     final labelScale = (MediaQuery.textScalerOf(context).scale(14) / 14).clamp(1.0, 3.0);
     final railWidth = wide ? (180.0 * labelScale).clamp(180.0, size.width * .45).toDouble() : 0.0;
     final railHeight = 450.0 * labelScale;
-    return Scaffold(
+    return PopScope<void>(
+      canPop: !viewingDatabase,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && viewingDatabase) _showOverview();
+      },
+      child: Scaffold(
       appBar: AppBar(
-        title: Text(_section == 1 ? 'Tablero' : 'CHAD'),
-        actions: [
-          if (_section == 0) IconButton(
-            tooltip: 'Importar PGN',
-            onPressed: _import,
-            icon: const Icon(Icons.file_open_outlined),
-          ),
-          if (_section == 0) IconButton(tooltip: 'Explorar base indexada',
-            onPressed: _browseIndexed, icon: const Icon(Icons.view_list)),
-          if (_section == 0 && hasDatabase) IconButton(
-            tooltip: 'Abrir otra base reciente', onPressed: _chooseRecentDatabase,
-            icon: const Icon(Icons.library_add_outlined)),
-        ],
+        leading: viewingDatabase ? IconButton(
+          tooltip: 'Volver a bases', onPressed: _showOverview,
+          icon: const ExcludeSemantics(child: BackButtonIcon()),
+        ) : null,
+        title: Text(switch (_section) {
+          1 => 'Tablero',
+          2 => 'Ajustes',
+          _ => viewingDatabase ? 'Partidas' : 'CHAD',
+        }),
       ),
       body: Column(children: [
         if (_importing || _openingRecent != null)
@@ -250,104 +258,70 @@ class _ChadHomePageState extends State<ChadHomePage> {
           minWidth: railWidth,
           selectedIndex: _section,
           labelType: NavigationRailLabelType.all,
-          onDestinationSelected: (index) => setState(() {
-            _section = index;
-            if (index == 2) _repertoireRefresh++;
-          }),
+          onDestinationSelected: (index) => setState(() => _section = index),
           destinations: const [
             NavigationRailDestination(icon: Icon(Icons.library_books_outlined),
               selectedIcon: Icon(Icons.library_books), label: Text('Biblioteca')),
             NavigationRailDestination(icon: Icon(Icons.grid_4x4), label: Text('Tablero')),
-            NavigationRailDestination(icon: Icon(Icons.school_outlined), label: Text('Repertorio')),
-            NavigationRailDestination(icon: Icon(Icons.psychology_outlined), label: Text('Problemas')),
             NavigationRailDestination(icon: Icon(Icons.settings_outlined), label: Text('Ajustes')),
           ],
         )))) : null),
         Expanded(child: IndexedStack(index: _section, children: [
-        hasDatabase ? _databaseWorkspace() : _libraryHome(),
+        SafeArea(top: false, bottom: wide, child: IndexedStack(
+          index: _showDatabase && _tabs.isNotEmpty ? 1 : 0,
+          children: [
+            LibraryOverview(databases: libraryDatabases, openPaths: libraryOpenPaths,
+              onRefresh: _refreshRecent, onOpen: canOpen ? _openRecent : null,
+              onImport: canOpen ? _import : null, onCreate: canOpen ? _createDatabase : null,
+              onIndexed: () => _browseIndexed(libraryDatabases), onTrash: _openTrash,
+              openingPath: _openingRecent,
+              loadStatus: _libraryStatus, actionError: _error,
+              searchingPosition: _positionFilter != null),
+            if (_tabs.isNotEmpty) Stack(fit: StackFit.expand, children: [
+              for (final database in _tabs) Positioned.fill(
+                key: ValueKey(database.path),
+                child: Visibility(
+                  maintainState: true,
+                  visible: database.path == _tabs[_selectedTab].path,
+                  child: GameListScreen(database: database,
+                    active: viewingDatabase && database.path == _tabs[_selectedTab].path,
+                    positionFilter: _positionFilter,
+                    onClearPosition: () => setState(() => _positionFilter = null),
+                    onPositionChanged: (fen) => setState(() => _positionFilter = fen),
+                    onDatabaseChanged: _updateOpenDatabase,
+                    onOtherDatabaseChanged: _updateOpenDatabase,
+                    onDatabaseAction: (action) => _databaseAction(action, database),
+                  ),
+                ),
+              ),
+            ]),
+          ],
+        )),
         FreeBoardScreen(onSearchPosition: (fen) => setState(() {
           _positionFilter = fen;
+          _showDatabase = _tabs.isNotEmpty;
           _section = 0;
         }), onSaved: (database) {
           final index = _tabs.indexWhere((tab) => tab.path == database.path);
           if (index >= 0) setState(() => _tabs[index] = database);
           _refreshRecent();
         }),
-        RepertoireScreen(refreshToken: _repertoireRefresh, loadItems: widget.repertoireLoader),
-        const WoodpeckerScreen(),
         SettingsScreen(onOpenProfile: _openProfile),
       ])),
       ])),
       ]),
       bottomNavigationBar: wide ? null : NavigationBar(
         selectedIndex: _section,
-        onDestinationSelected: (index) => setState(() {
-          _section = index;
-          if (index == 2) _repertoireRefresh++;
-        }),
+        onDestinationSelected: (index) => setState(() => _section = index),
         destinations: const [
           NavigationDestination(icon: Icon(Icons.library_books_outlined),
               selectedIcon: Icon(Icons.library_books), label: 'Biblioteca'),
           NavigationDestination(icon: Icon(Icons.grid_4x4), label: 'Tablero'),
-          NavigationDestination(icon: Icon(Icons.school_outlined), label: 'Repertorio'),
-          NavigationDestination(icon: Icon(Icons.psychology_outlined), label: 'Problemas'),
           NavigationDestination(icon: Icon(Icons.settings_outlined), label: 'Ajustes'),
         ],
       ),
-    );
+    ));
   }
-
-  Widget _libraryHome() => RefreshIndicator(
-        onRefresh: _refreshRecent,
-        child: ListView(
-          padding: const EdgeInsets.all(20),
-          children: [
-            Text('Chess Advanced Databases',
-                style: Theme.of(context).textTheme.headlineSmall),
-            const SizedBox(height: 8),
-            if (_positionFilter != null) const Text('Abre una base para buscar la posición.'),
-            Wrap(children: [
-              IconButton(tooltip: 'Importar base PGN', onPressed: _import,
-                icon: const Icon(Icons.file_open_outlined)),
-              IconButton(tooltip: 'Crear base nueva', onPressed: _createDatabase,
-                icon: const Icon(Icons.create_new_folder_outlined)),
-              IconButton(tooltip: 'Papelera de bases', onPressed: () async {
-                final restored = await Navigator.of(context).push<PgnDatabase>(
-                  MaterialPageRoute(builder: (_) => const TrashScreen()));
-                if (!mounted || restored == null) return;
-                _open(restored);
-                await _refreshRecent();
-              }, icon: const Icon(Icons.restore_from_trash_outlined)),
-            ]),
-            if (_error != null) ...[
-              const SizedBox(height: 12),
-              Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
-            ],
-            const SizedBox(height: 24),
-            Text('Abiertas recientemente', style: Theme.of(context).textTheme.titleMedium),
-            const SizedBox(height: 8),
-            if (_loading)
-              const Center(child: Padding(
-                padding: EdgeInsets.all(24), child: CircularProgressIndicator()))
-            else if (_recent.isEmpty)
-              const Card(child: Padding(
-                padding: EdgeInsets.all(18),
-                child: Text('Todavía no hay bases PGN. Importa un archivo para empezar.'),
-              ))
-            else
-              ..._recent.map((database) => Card(
-                    child: ListTile(
-                      leading: const Icon(Icons.storage),
-                      title: Text(database.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-                      subtitle: Text(_openingRecent == database.path ? 'Abriendo base…' :
-                        database.gameCount == null ? 'Abrir base' : '${database.gameCount} partidas'),
-                      trailing: const Icon(Icons.chevron_right),
-                      onTap: _openingRecent == null ? () => _openRecent(database) : null,
-                    ),
-                  )),
-          ],
-        ),
-      );
 
   Future<void> _databaseAction(String action, PgnDatabase database) async {
     final index = _tabs.indexWhere((item) => item.path == database.path);
@@ -358,6 +332,7 @@ class _ChadHomePageState extends State<ChadHomePage> {
         if (_tabs.isEmpty) { _selectedTab = 0; }
         else if (index < _selectedTab) { _selectedTab--; }
         else if (_selectedTab >= _tabs.length) { _selectedTab = _tabs.length - 1; }
+        _showDatabase = false;
       });
       return;
     }
@@ -445,48 +420,6 @@ class _ChadHomePageState extends State<ChadHomePage> {
     }
   }
 
-  Widget _databaseWorkspace() {
-    return Column(
-      children: [
-        if (_tabs.length > 1)
-          SizedBox(
-            height: 52,
-            child: ListView.builder(
-              scrollDirection: Axis.horizontal,
-              itemCount: _tabs.length,
-              itemBuilder: (context, index) => Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 4),
-                child: InputChip(
-                  label: Text(_tabs[index].name, maxLines: 1,
-                      overflow: TextOverflow.ellipsis),
-                  selected: index == _selectedTab,
-                  onSelected: (_) => setState(() => _selectedTab = index),
-                  onDeleted: () => setState(() {
-                    _tabs.removeAt(index);
-                    if (_tabs.isEmpty) { _selectedTab = 0; }
-                    else if (_selectedTab >= _tabs.length) { _selectedTab = _tabs.length - 1; }
-                    else if (index < _selectedTab) { _selectedTab--; }
-                  }),
-                ),
-              ),
-            ),
-          ),
-        Expanded(child: IndexedStack(index: _selectedTab, children: [
-          for (final database in _tabs)
-            GameListScreen(
-              key: ValueKey(database.path),
-              database: database, active: identical(database, _tabs[_selectedTab]),
-              positionFilter: _positionFilter,
-              onClearPosition: () => setState(() => _positionFilter = null),
-              onPositionChanged: (fen) => setState(() => _positionFilter = fen),
-              onDatabaseChanged: _updateOpenDatabase,
-              onOtherDatabaseChanged: _updateOpenDatabase,
-              onDatabaseAction: (action) => _databaseAction(action, database),
-            ),
-        ])),
-      ],
-    );
-  }
 }
 
 class _ReviewNavigator extends StatefulWidget {
@@ -1170,234 +1103,162 @@ class _GameListScreenState extends State<GameListScreen> {
     }
   }
 
+  Future<void> _addGame() async {
+    final database = widget.database;
+    final messenger = ScaffoldMessenger.of(context);
+    final data = await Navigator.of(context).push<Map<String, String>>(
+      MaterialPageRoute(builder: (_) => const CreateGameScreen()));
+    if (data == null || !mounted || !identical(database, widget.database)) return;
+    setState(() => _busy = true);
+    try {
+      final updated = await DatabaseStore().addGame(database,
+        white: data['white']!, black: data['black']!, event: data['event']!,
+        date: data['date']!, result: data['result']!, moves: data['moves']!);
+      if (!mounted) return;
+      widget.onDatabaseChanged(updated);
+      messenger.showSnackBar(const SnackBar(content: Text('Partida agregada a la base PGN.')));
+    } catch (_) {
+      if (mounted) messenger.showSnackBar(const SnackBar(
+        content: Text('No se pudo guardar la partida. Comprueba que la base esté disponible.')));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  void _manageDatabase(String action) {
+    switch (action) {
+      case 'merge': _mergeDatabase();
+      case 'export': _exportDatabase();
+      case 'restore': _restoreBackup();
+      case 'duplicates': _selectDuplicates();
+      case 'normalize': _normalizeNames();
+      default: widget.onDatabaseAction?.call(action);
+    }
+  }
+
+  bool get _hasSearch => _query.trim().isNotEmpty || _filter.active || widget.positionFilter != null;
+
+  void _clearSearch() {
+    _searchController.clear();
+    setState(() { _query = ''; _filter = const GameFilter(); });
+    if (widget.positionFilter != null) widget.onClearPosition?.call();
+    _startGameSearch();
+  }
+
   @override
   Widget build(BuildContext context) {
     final games = _visibleGames;
-    return LayoutBuilder(builder: (context, constraints) => Column(
-      children: [
-        ConstrainedBox(
-          constraints: BoxConstraints(maxHeight: constraints.maxHeight * 0.48),
-          child: SingleChildScrollView(child: Column(children: [
-        ListTile(
-          title: Text(widget.database.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-          trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-            IconButton(tooltip: 'Seleccionar partidas', icon: const Icon(Icons.checklist),
-              onPressed: _busy || _selecting ? null : () => setState(() { _selecting = true; _selected.clear(); })),
-            IconButton(tooltip: 'Combinar otra base', icon: const Icon(Icons.merge_type),
-              onPressed: _mergeDatabase),
-            PopupMenuButton<String>(tooltip: 'Opciones de la base',
-              onSelected: (action) {
-                if (action == 'export') { _exportDatabase(); }
-                if (action == 'restore') { _restoreBackup(); }
-                if (action == 'select') { setState(() { _selecting = true; _selected.clear(); }); }
-                if (action == 'duplicates') { _selectDuplicates(); }
-                if (action == 'normalize') { _normalizeNames(); }
-                if (['info', 'rename', 'duplicate', 'close', 'delete'].contains(action)) {
-                  widget.onDatabaseAction?.call(action);
-                }
-              },
-              itemBuilder: (_) => [
-                const PopupMenuItem(value: 'export', child: Text('Exportar PGN')),
-                const PopupMenuItem(value: 'restore', child: Text('Restaurar copia de seguridad')),
-                const PopupMenuItem(value: 'select', child: Text('Seleccionar partidas')),
-                const PopupMenuItem(value: 'duplicates', child: Text('Detectar duplicados')),
-                const PopupMenuItem(value: 'normalize', child: Text('Unificar jugadores o torneos')),
-                if (widget.onDatabaseAction != null) ...const [
-                  PopupMenuItem(value: 'info', child: Text('Información')),
-                  PopupMenuItem(value: 'rename', child: Text('Renombrar base')),
-                  PopupMenuItem(value: 'duplicate', child: Text('Duplicar base')),
-                  PopupMenuItem(value: 'close', child: Text('Cerrar base')),
-                  PopupMenuItem(value: 'delete', child: Text('Eliminar base')),
-                ],
-              ]),
-            IconButton(
-            tooltip: 'Agregar partida',
-            icon: const Icon(Icons.add_circle_outline),
-            onPressed: () async {
-              final data = await Navigator.of(context).push<Map<String, String>>(
-                  MaterialPageRoute(builder: (_) => const CreateGameScreen()));
-              if (data == null) return;
-              try {
-                final updated = await DatabaseStore().addGame(widget.database,
-                  white: data['white']!, black: data['black']!, event: data['event']!,
-                  date: data['date']!, result: data['result']!, moves: data['moves']!);
-                widget.onDatabaseChanged(updated);
-                if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Partida agregada a la base PGN.')));
-              } catch (error) {
-                if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text('Error al guardar: $error')));
-              }
-            },
-            ),
-          ]),
-          subtitle: Text('${widget.database.games.length} partidas'),
-          leading: const Icon(Icons.storage),
-        ),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: TextField(
-            controller: _searchController,
-            decoration: const InputDecoration(
-              prefixIcon: Icon(Icons.search), hintText: 'Buscar en la biblioteca'),
-            onChanged: _queueGameSearch,
-          ),
-        ),
-        Wrap(alignment: WrapAlignment.start, crossAxisAlignment: WrapCrossAlignment.center, children: [
-          IconButton(tooltip: 'Filtros avanzados', onPressed: _editFilters,
-            isSelected: _filter.active, icon: const Icon(Icons.filter_alt_outlined),
-            selectedIcon: const Icon(Icons.filter_alt)),
-          PopupMenuButton<String>(tooltip: 'Filtros guardados', icon: const Icon(Icons.bookmark_outline),
-            onSelected: (action) { if (action == 'save') _saveFilter(); if (action == 'load') _loadFilter(); },
-            itemBuilder: (_) => const [
-              PopupMenuItem(value: 'save', child: Text('Guardar filtro actual')),
-              PopupMenuItem(value: 'load', child: Text('Abrir filtros guardados')),
-            ]),
-          PopupMenuButton<String>(tooltip: 'Ordenar partidas', icon: const Icon(Icons.sort),
-            onSelected: (value) { setState(() => _sort = value); _startGameSearch(); }, itemBuilder: (_) => const [
-              PopupMenuItem(value: 'original', child: Text('Orden original')),
-              PopupMenuItem(value: 'white', child: Text('Blancas')),
-              PopupMenuItem(value: 'black', child: Text('Negras')),
-              PopupMenuItem(value: 'event', child: Text('Evento')),
-              PopupMenuItem(value: 'site', child: Text('Lugar')),
-              PopupMenuItem(value: 'round', child: Text('Ronda')),
-              PopupMenuItem(value: 'eco', child: Text('ECO')),
-              PopupMenuItem(value: 'whiteElo', child: Text('Elo blancas')),
-              PopupMenuItem(value: 'blackElo', child: Text('Elo negras')),
-              PopupMenuItem(value: 'date', child: Text('Fecha')),
-              PopupMenuItem(value: 'result', child: Text('Resultado')),
-            ]),
-          IconButton(tooltip: _sortDescending ? 'Orden descendente; cambiar a ascendente' : 'Orden ascendente; cambiar a descendente',
-            onPressed: () { setState(() => _sortDescending = !_sortDescending); _startGameSearch(); },
-            icon: Icon(_sortDescending ? Icons.arrow_downward : Icons.arrow_upward)),
-          if (_filter.active) TextButton(onPressed: () {
-            setState(() => _filter = const GameFilter());
-            _startGameSearch();
-          }, child: const Text('Quitar filtros')),
-        ]),
-        if (_reviewProgress != null && !_selecting)
-          ListTile(
-            leading: const Icon(Icons.bookmark_outline),
-            title: const Text('Continuar revisión'),
-            subtitle: Text('${widget.database.games[_reviewProgress!.index].white} – ${widget.database.games[_reviewProgress!.index].black}'),
-            onTap: () => _openReview(_reviewProgress!.index, initialFen: _reviewProgress!.fen),
-          ),
-        if (_selecting) Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: [
-          Padding(padding: const EdgeInsets.symmetric(horizontal: 12), child: Text('${_selected.length} seleccionadas')),
-          TextButton(onPressed: _busy || _searching || _searchIncomplete ||
-            (widget.positionFilter != null && _positionMatches == null) ? null :
-            () => setState(() => _selected.addAll(games.where((item) =>
-              _positionMatches == null || _positionMatches!.contains(item.$1)).map((item) => item.$1))),
-            child: const Text('Seleccionar visibles')),
-          IconButton(tooltip: 'Etiquetar selección', onPressed: _busy || _searching || _searchIncomplete || _selected.isEmpty ? null : () => _bulkAction('labels'),
-            icon: const Icon(Icons.label_outline)),
-          IconButton(tooltip: 'Copiar selección', onPressed: _busy || _searching || _searchIncomplete || _selected.isEmpty ? null : () => _bulkAction('copy'),
-            icon: const Icon(Icons.copy_outlined)),
-          IconButton(tooltip: 'Mover selección', onPressed: _busy || _searching || _searchIncomplete || _selected.isEmpty ? null : () => _bulkAction('move'),
-            icon: const Icon(Icons.drive_file_move_outline)),
-          IconButton(tooltip: 'Exportar selección', onPressed: _busy || _searching || _searchIncomplete || _selected.isEmpty ? null : () => _bulkAction('export'),
-            icon: const Icon(Icons.file_upload_outlined)),
-          IconButton(tooltip: 'Eliminar selección', onPressed: _busy || _searching || _searchIncomplete || _selected.isEmpty ? null : () => _bulkAction('delete'),
-            icon: const Icon(Icons.delete_outline)),
-          IconButton(tooltip: 'Cancelar selección', onPressed: _busy ? null : () => setState(() { _selecting = false; _selected.clear(); }),
-            icon: const Icon(Icons.close)),
-        ]),
-        if (_busy) const LinearProgressIndicator(),
-        if (_searching) Card(child: Column(children: [
-          const Text('Buscando… Se muestran los resultados anteriores.'),
-          LinearProgressIndicator(value: _searchProgress == 0 ? null : _searchProgress),
-          TextButton(onPressed: _cancelGameSearch, child: const Text('Cancelar búsqueda')),
-        ])),
-        if (_searchIncomplete) Card(child: ListTile(
-          title: const Text('Búsqueda incompleta; se muestran los resultados anteriores.'),
-          trailing: TextButton(onPressed: _startGameSearch, child: const Text('Reintentar')),
-        )),
-        if (_partialWarning != null) Card(child: ListTile(
-          title: Text(_partialWarning!),
-          trailing: TextButton(onPressed: () async {
-            try {
-              final updated = await DatabaseStore().reloadDatabase(widget.database);
-              if (mounted) widget.onDatabaseChanged(updated);
-            } catch (_) {
-              if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('No se pudo recargar la base.')));
-            }
-          }, child: const Text('Recargar')),
-        )),
-        if (widget.positionFilter != null) ListTile(
-          leading: const Icon(Icons.filter_alt_outlined),
-          title: Text(_positionCancelled ? 'Búsqueda de posición cancelada' : 'Filtrando por la posición del tablero'),
-          subtitle: const Text('Incluye variantes; ignora los contadores del FEN.'),
-          trailing: IconButton(tooltip: 'Quitar filtro de posición', onPressed: widget.onClearPosition,
-            icon: const Icon(Icons.close)),
-        ),
-          ])),
-        ),
-        Expanded(child: FutureBuilder<Map<String, Object>>(
-          future: _positionResults,
-          builder: (context, snapshot) {
-            if (_positionResults != null && snapshot.connectionState != ConnectionState.done) {
-              return Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
-                const Text('Buscando posición…'),
-                Padding(padding: const EdgeInsets.all(16), child: LinearProgressIndicator(value: _positionProgress)),
-                TextButton(onPressed: _cancelPositionSearch, child: const Text('Cancelar búsqueda')),
-              ]));
-            }
-            if (_positionResults != null && snapshot.hasError) {
-              return Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
-                const Text('No se pudo buscar la posición.'),
-                TextButton(onPressed: () => setState(_startPositionSearch), child: const Text('Reintentar')),
-              ]));
-            }
-            final data = _positionResults == null ? null : snapshot.data;
-            final indexes = data?['matches'] as List<int>?;
-            final filtered = _filterPosition(games, data);
-            final continuations = (data?['continuations'] as Map<String, int>?) ?? {};
-            final results = (data?['results'] as Map<String, int>?) ?? {};
-            final skipped = (data?['skipped'] as int?) ?? 0;
-            return ListView.builder(
-              itemCount: filtered.length + (data == null ? 0 : 1) + (filtered.isEmpty ? 1 : 0),
-              itemBuilder: (context, index) {
-                if (data != null && index == 0) {
-                  final lines = continuations.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
-                  return Card(child: Padding(padding: const EdgeInsets.all(16), child:
-                    Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      Text('${indexes!.length} partidas con esta posición', style: Theme.of(context).textTheme.titleMedium),
-                      Text('Resultados de la posición: ${results['1-0']} blancas · ${results['0-1']} negras · ${results['1/2-1/2']} tablas · ${results['*']} sin resultado'),
-                      if (lines.isNotEmpty) Text('Continuaciones: ${lines.map((e) => '${e.key} (${e.value})').join(' · ')}'),
-                      if (skipped > 0) Text('$skipped partidas o ramas no se pudieron interpretar por completo.'),
-                    ])));
-                }
-                final gameIndex = index - (data == null ? 0 : 1);
-                if (filtered.isEmpty) return const Padding(padding: EdgeInsets.all(24),
-                  child: Text('No hay partidas que coincidan con los filtros.'));
-                final (originalIndex, game) = filtered[gameIndex];
-                return ListTile(
-                  selected: _selecting && _selected.contains(originalIndex),
-                  leading: _selecting ? Checkbox(value: _selected.contains(originalIndex),
-                    onChanged: _busy ? null : (value) => setState(() {
+    final database = widget.database;
+    return Center(child: ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: libraryContentWidth),
+      child: FutureBuilder<Map<String, Object>>(
+        future: _positionResults,
+        builder: (context, snapshot) {
+          final waiting = _positionResults != null && snapshot.connectionState != ConnectionState.done;
+          final failed = _positionResults != null && snapshot.hasError && !waiting;
+          final data = waiting || failed || _positionResults == null ? null : snapshot.data;
+          final filtered = _filterPosition(games, data);
+          final canSelect = !_busy && !_searching && !_searchIncomplete && !waiting && !failed &&
+            (widget.positionFilter == null || _positionMatches != null);
+          return CustomScrollView(
+            primary: false,
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+            slivers: [
+            SliverPadding(
+              padding: const EdgeInsetsDirectional.fromSTEB(16, 16, 16, 24),
+              sliver: SliverMainAxisGroup(slivers: [
+                SliverToBoxAdapter(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  DatabaseListHeader(name: database.name, total: database.games.length,
+                    onAdd: _busy || _selecting ? null : _addGame,
+                    onStatistics: () => Navigator.of(context).push(MaterialPageRoute(
+                      builder: (_) => GameStatisticsScreen(database: database))),
+                    onSelect: _busy || _selecting || database.games.isEmpty ? null : () => setState(() {
+                      _selecting = true;
+                      _selected.clear();
+                    }),
+                    hasManagement: widget.onDatabaseAction != null,
+                    onAction: _busy ? null : _manageDatabase),
+                  const SizedBox(height: 12),
+                  GameSearchControls(controller: _searchController, onQueryChanged: _queueGameSearch,
+                    onFilter: _editFilters, filtersActive: _filter.active,
+                    onClear: _hasSearch ? _clearSearch : null,
+                    onSavedFilterAction: (action) { if (action == 'save') { _saveFilter(); } else { _loadFilter(); } },
+                    sort: _sort, descending: _sortDescending,
+                    onSort: (value) { setState(() => _sort = value); _startGameSearch(); },
+                    onReverseSort: () { setState(() => _sortDescending = !_sortDescending); _startGameSearch(); }),
+                  if (_reviewProgress case final progress? when !_selecting)
+                    Card.outlined(child: Semantics(button: true, child: ListTile(
+                      leading: const ExcludeSemantics(child: Icon(Icons.bookmark_outline)),
+                      title: const Text('Continuar revisión'),
+                      subtitle: Text('${database.games[progress.index].white} – ${database.games[progress.index].black}'),
+                      onTap: () => _openReview(progress.index, initialFen: progress.fen),
+                    ))),
+                  if (_selecting) GameSelectionBar(count: _selected.length,
+                    onSelectVisible: canSelect && filtered.isNotEmpty ? () => setState(() {
+                      _selected.addAll(filtered.map((item) => item.$1));
+                    }) : null,
+                    onAction: canSelect && _selected.isNotEmpty ? _bulkAction : null,
+                    onCancel: _busy ? null : () => setState(() { _selecting = false; _selected.clear(); })),
+                  if (_busy) const Semantics(label: 'Procesando cambios', child: LinearProgressIndicator()),
+                  if (_searching) LibraryNotice(text: 'Buscando… Se muestran los resultados anteriores.',
+                    action: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      LinearProgressIndicator(value: _searchProgress == 0 ? null : _searchProgress),
+                      TextButton(onPressed: _cancelGameSearch, child: const Text('Cancelar búsqueda')),
+                    ])),
+                  if (_searchIncomplete) LibraryNotice(text: 'Búsqueda incompleta; se muestran los resultados anteriores.',
+                    action: TextButton(onPressed: _startGameSearch, child: const Text('Reintentar'))),
+                  if (_partialWarning case final warning?) LibraryNotice(text: warning,
+                    action: TextButton(onPressed: _reloadDatabase, child: const Text('Recargar'))),
+                  if (widget.positionFilter != null) LibraryNotice(
+                    text: _positionCancelled ? 'Búsqueda de posición cancelada' : 'Filtro activo: posición del tablero',
+                    action: TextButton(onPressed: widget.onClearPosition, child: const Text('Quitar filtro de posición'))),
+                  if (data != null) PositionResultsCard(data: data),
+                  const SizedBox(height: 12),
+                  if (!waiting && !failed) Semantics(liveRegion: !_searching && !_searchIncomplete,
+                    child: LibraryHeading(_hasSearch && !_searching && !_searchIncomplete
+                      ? '${filtered.length} ${filtered.length == 1 ? 'coincidencia' : 'coincidencias'}'
+                      : 'Lista de partidas')),
+                ])),
+                if (waiting) SliverToBoxAdapter(child: LibraryNotice(text: 'Buscando posición…',
+                  action: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    LinearProgressIndicator(value: _positionProgress),
+                    TextButton(onPressed: _cancelPositionSearch, child: const Text('Cancelar búsqueda de posición')),
+                  ])))
+                else if (failed) SliverToBoxAdapter(child: LibraryNotice(text: 'No se pudo buscar la posición.',
+                  action: TextButton(onPressed: () => setState(_startPositionSearch), child: const Text('Reintentar'))))
+                else if (filtered.isEmpty && !_searching && !_searchIncomplete)
+                  SliverToBoxAdapter(child: LibraryNotice(
+                    text: database.games.isEmpty ? 'Esta base aún no contiene partidas.' : 'No hay partidas que coincidan con la búsqueda.',
+                    action: database.games.isNotEmpty && _hasSearch
+                      ? TextButton(onPressed: _clearSearch, child: const Text('Ver todas las partidas')) : null,
+                  ))
+                else SliverList.builder(itemCount: filtered.length, itemBuilder: (context, index) {
+                  final (originalIndex, game) = filtered[index];
+                  return GameListRow(key: ValueKey(originalIndex), game: game,
+                    selected: _selecting ? _selected.contains(originalIndex) : null,
+                    onToggle: canSelect ? (value) => setState(() {
                       if (value == true) { _selected.add(originalIndex); } else { _selected.remove(originalIndex); }
-                    })) : CircleAvatar(child: Text(game.result == '1/2-1/2' ? '½–½' : game.result,
-                      semanticsLabel: game.result == '1/2-1/2' ? 'Tablas' : game.result)),
-                  title: Text('${game.white} – ${game.black}'),
-                  subtitle: Text(game.tags['CHADTags']?.isNotEmpty == true
-                    ? '${game.event}\n${game.tags['CHADTags']}' : game.event),
-                  trailing: _selecting ? null : PopupMenuButton<String>(
-                    onSelected: (action) => _gameAction(action, game),
-                    itemBuilder: (_) => const [
-                      PopupMenuItem(value: 'edit', child: Text('Editar')),
-                      PopupMenuItem(value: 'delete', child: Text('Eliminar')),
-                    ],
-                  ),
-                  onTap: _selecting ? (_busy ? null : () => setState(() {
-                    if (!_selected.add(originalIndex)) _selected.remove(originalIndex);
-                  })) : () => _openReview(originalIndex, initialFen: widget.positionFilter),
-                );
-              },
-            );
-          },
-        )),
-      ],
+                    }) : null,
+                    onOpen: () => _openReview(originalIndex, initialFen: widget.positionFilter),
+                    onAction: _busy ? null : (action) => _gameAction(action, game));
+                }),
+              ]),
+            ),
+          ]);
+        },
+      ),
     ));
+  }
+
+  Future<void> _reloadDatabase() async {
+    final database = widget.database;
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final updated = await DatabaseStore().reloadDatabase(database);
+      if (mounted && identical(widget.database, database)) widget.onDatabaseChanged(updated);
+    } catch (_) {
+      if (mounted) messenger.showSnackBar(const SnackBar(content: Text('No se pudo recargar la base.')));
+    }
   }
 }
 

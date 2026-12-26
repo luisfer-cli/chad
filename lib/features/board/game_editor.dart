@@ -7,6 +7,7 @@ import '../../models/board_annotations.dart';
 import '../../services/position_search.dart';
 import '../../theme/board_colors.dart';
 import 'chess_board.dart';
+import 'eco_label.dart';
 
 enum _BoardTool { move, arrow, square }
 
@@ -568,6 +569,9 @@ class _GameEditorState extends State<GameEditor> {
           onSquare: widget.readOnly || _invalid ? null : _tap)),
         if (bottomPlayer != null && bottomPlayer.trim().isNotEmpty)
           Text(bottomPlayer, style: Theme.of(context).textTheme.labelSmall),
+        EcoLabel(positions: [
+          for (_Node? node = _current; node != null; node = node.parent) node.position,
+        ]),
         Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
           IconButton(tooltip: 'Anterior', onPressed: _current.parent == null ? null : () => _go(_current.parent!),
             icon: const Icon(Icons.chevron_left)),

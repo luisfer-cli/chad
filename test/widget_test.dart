@@ -49,7 +49,9 @@ void main() {
     await advanceUi(tester);
     final rail = find.byType(NavigationRail);
     expect(tester.getSize(rail).width, greaterThanOrEqualTo(112));
-    for (final label in ['Biblioteca', 'Tablero', 'Repertorio', 'Ajustes']) {
+    expect(find.text('Repertorio'), findsNothing);
+    expect(find.text('Problemas'), findsNothing);
+    for (final label in ['Biblioteca', 'Tablero', 'Ajustes']) {
       final text = find.descendant(of: rail, matching: find.text(label));
       final richText = find.descendant(of: text, matching: find.byType(RichText));
       final paragraph = tester.renderObject<RenderParagraph>(richText.first);
@@ -69,13 +71,43 @@ void main() {
     await advanceUi(tester);
     await tester.enterText(find.byType(TextField).first, 'Ana');
     await tester.pump();
-    await tester.tap(find.byTooltip('Importar PGN'));
+    await tester.tap(find.byTooltip('Volver a bases'));
     await advanceUi(tester);
-    expect(find.widgetWithText(InputChip, 'dos.pgn'), findsOneWidget);
-    await tester.tap(find.widgetWithText(InputChip, 'uno.pgn'));
+    await tester.tap(find.text('Importar PGN'));
+    await advanceUi(tester);
+    expect(find.text('dos.pgn'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await advanceUi(tester);
+    expect(find.text('Bases de partidas'), findsOneWidget);
+    await tester.tap(find.text('uno.pgn'));
     await advanceUi(tester);
     expect(find.text('Ana'), findsOneWidget);
     expect(store.opens, 1);
+  });
+
+  testWidgets('las acciones de biblioteca se distinguen de las de una base', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(375, 812);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(ChadApp(databaseStore: _NavigationStore()));
+    await advanceUi(tester);
+    expect(find.text('Importar PGN'), findsOneWidget);
+    expect(find.text('Nueva base'), findsOneWidget);
+    expect(find.text('Buscar partidas'), findsNothing);
+    await tester.tap(find.text('Herramientas de biblioteca'));
+    await advanceUi(tester);
+    expect(find.text('Explorar base indexada'), findsOneWidget);
+    expect(find.text('Papelera de bases'), findsOneWidget);
+    await tester.ensureVisible(find.text('uno.pgn'));
+    await tester.tap(find.text('uno.pgn'));
+    await advanceUi(tester);
+    expect(find.text('Importar PGN'), findsNothing);
+    expect(find.text('Buscar partidas'), findsOneWidget);
+    expect(find.text('Gestionar base'), findsOneWidget);
+    await tester.tap(find.text('Estadísticas'));
+    await advanceUi(tester);
+    expect(find.text('Estadísticas de partidas'), findsOneWidget);
   });
 
   testWidgets('el perfil se abre desde ajustes', (tester) async {

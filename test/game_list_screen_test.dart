@@ -39,7 +39,38 @@ void main() {
     expect(find.text('2/2'), findsOneWidget);
   });
 
+  for (final size in [const Size(320, 680), const Size(720, 360)]) {
+    testWidgets('las acciones caben con texto grande en $size', (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = size;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final database = PgnDatabase(name: 'Colección de partidas de entrenamiento',
+        path: '/coleccion.pgn', games: PgnGame.parseAll(
+          '[Event "Torneo de entrenamiento"]\n[White "Ana Rodríguez"]\n[Black "Luis Fernández"]\n\n1. e4 *'));
+      await tester.pumpWidget(Builder(builder: (context) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(textScaler: const TextScaler.linear(2), boldText: true),
+        child: MaterialApp(home: Scaffold(body: GameListScreen(database: database,
+          onDatabaseChanged: (_) {}))),
+      )));
+      await tester.pump();
+      final add = find.ancestor(of: find.text('Agregar partida'),
+        matching: find.byWidgetPredicate((widget) => widget is FilledButton));
+      final manage = find.byTooltip('Gestionar base');
+      await tester.ensureVisible(add);
+      expect(tester.getSize(add).height, greaterThanOrEqualTo(44));
+      await tester.ensureVisible(manage);
+      expect(tester.getSize(manage).width, lessThanOrEqualTo(size.width - 32));
+      await tester.tap(manage);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('Combinar otra base'), findsOneWidget);
+    });
+  }
+
   testWidgets('permite seleccionar ocurrencias de partidas sin confundir duplicados', (tester) async {
+    SharedPreferences.setMockInitialValues({});
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(390, 844);
     addTearDown(tester.view.resetPhysicalSize);
@@ -49,16 +80,13 @@ void main() {
     await tester.pumpWidget(MaterialApp(home: Scaffold(body: GameListScreen(
       database: database, onDatabaseChanged: (_) {},
     ))));
-    await tester.tap(find.byTooltip('Opciones de la base'));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 500));
     await tester.tap(find.text('Seleccionar partidas'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
     expect(find.byType(Checkbox), findsNWidgets(2));
     await tester.tap(find.byType(Checkbox).first);
     await tester.pump();
-    expect(find.text('1 seleccionadas'), findsOneWidget);
+    expect(find.text('1 partida seleccionada'), findsOneWidget);
     expect(tester.widget<Checkbox>(find.byType(Checkbox).first).value, isTrue);
     expect(tester.widget<Checkbox>(find.byType(Checkbox).last).value, isFalse);
   });
