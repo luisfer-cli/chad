@@ -41,7 +41,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextFormField).at(0), 'Alice');
     await tester.enterText(find.byType(TextFormField).at(1), 'Bob_123');
-    await tester.tap(find.text('Guardar perfil'));
+    await tester.tap(find.byTooltip('Guardar perfil'));
     await tester.pumpAndSettle();
     final prefs = await SharedPreferences.getInstance();
     expect(prefs.getString('profile_lichess_username'), 'Alice');
@@ -60,7 +60,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextFormField).at(0), 'Alice');
     await tester.enterText(find.byType(TextFormField).at(1), 'Bob');
-    await tester.tap(find.text('Descargar partidas'));
+    await tester.tap(find.text('Descargar'));
     await tester.pumpAndSettle();
     expect(client.calls, ['lichess:Alice', 'chess:Bob']);
     expect(store.names, ['lichess_Alice', 'chesscom_Bob']);
@@ -77,7 +77,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextFormField).at(0), 'Alice');
     await tester.enterText(find.byType(TextFormField).at(1), 'Bob');
-    await tester.tap(find.text('Descargar partidas'));
+    await tester.tap(find.text('Descargar'));
     await tester.pumpAndSettle();
     expect(client.calls, ['lichess:Alice', 'chess:Bob']);
     expect(store.names, ['chesscom_Bob']);
@@ -88,7 +88,7 @@ void main() {
     await tester.pumpWidget(const MaterialApp(home: ProfileScreen()));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextFormField).first, '../incorrecto');
-    await tester.tap(find.text('Descargar partidas'));
+    await tester.tap(find.text('Descargar'));
     await tester.pumpAndSettle();
     expect(find.text('Usa entre 2 y 30 letras, números, guiones o guiones bajos.'), findsOneWidget);
   });

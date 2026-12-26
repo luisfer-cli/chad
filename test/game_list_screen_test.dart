@@ -55,8 +55,7 @@ void main() {
           onDatabaseChanged: (_) {}))),
       )));
       await tester.pump();
-      final add = find.ancestor(of: find.text('Agregar partida'),
-        matching: find.byWidgetPredicate((widget) => widget is FilledButton));
+      final add = find.byTooltip('Agregar partida');
       final manage = find.byTooltip('Gestionar base');
       await tester.ensureVisible(add);
       await tester.pump();
@@ -83,7 +82,7 @@ void main() {
     await tester.pumpWidget(MaterialApp(home: Scaffold(body: GameListScreen(
       database: database, onDatabaseChanged: (_) {},
     ))));
-    await tester.tap(find.text('Seleccionar partidas'));
+    await tester.tap(find.byTooltip('Seleccionar partidas'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
     expect(find.byType(Checkbox), findsNWidgets(2));

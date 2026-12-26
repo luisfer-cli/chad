@@ -27,27 +27,28 @@ class DatabaseListHeader extends StatelessWidget {
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
       LibraryHeading(name, prominent: true),
-      Text('$total ${total == 1 ? 'partida' : 'partidas'} en la base'),
-      const SizedBox(height: 8),
+      Text('$total ${total == 1 ? 'partida' : 'partidas'}',
+        style: Theme.of(context).textTheme.bodySmall),
       Wrap(
         spacing: 8,
         runSpacing: 4,
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
-          FilledButton.icon(
+          IconButton.filledTonal(
+            tooltip: 'Agregar partida',
             onPressed: onAdd,
             icon: const ExcludeSemantics(child: Icon(Icons.add)),
-            label: const Text('Agregar partida'),
           ),
-          TextButton.icon(
+          IconButton(
+            tooltip: 'Estadísticas',
             onPressed: onStatistics,
             icon: const ExcludeSemantics(child: Icon(Icons.bar_chart)),
-            label: const Text('Estadísticas'),
           ),
           if (onSelect != null)
-            TextButton(
+            IconButton(
+              tooltip: 'Seleccionar partidas',
               onPressed: onSelect,
-              child: const Text('Seleccionar partidas'),
+              icon: const ExcludeSemantics(child: Icon(Icons.checklist)),
             ),
           _LibraryMenu(
             label: 'Gestionar base',
@@ -140,7 +141,6 @@ class GameSearchControls extends StatelessWidget {
         decoration: const InputDecoration(
           prefixIcon: ExcludeSemantics(child: Icon(Icons.search)),
           labelText: 'Buscar partidas',
-          hintText: 'Jugador, evento o resultado',
         ),
       ),
       const SizedBox(height: 4),
@@ -149,17 +149,16 @@ class GameSearchControls extends StatelessWidget {
         runSpacing: 4,
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
-          OutlinedButton.icon(
+          IconButton(
+            tooltip: filtersActive ? 'Filtros activos' : 'Filtros',
+            isSelected: filtersActive,
             onPressed: onFilter,
-            icon: ExcludeSemantics(
-              child: Icon(
-                filtersActive ? Icons.filter_alt : Icons.filter_alt_outlined,
-              ),
-            ),
-            label: Text(filtersActive ? 'Filtros activos' : 'Filtros'),
+            icon: const ExcludeSemantics(child: Icon(Icons.filter_alt_outlined)),
+            selectedIcon: const ExcludeSemantics(child: Icon(Icons.filter_alt)),
           ),
           _LibraryMenu(
             label: 'Orden: ${_orders[sort] ?? sort}',
+            icon: Icons.sort,
             onSelected: (value) {
               if (value == 'reverse') {
                 onReverseSort();
@@ -187,6 +186,7 @@ class GameSearchControls extends StatelessWidget {
           ),
           _LibraryMenu(
             label: 'Filtros guardados',
+            icon: Icons.bookmarks_outlined,
             onSelected: onSavedFilterAction,
             items: const [
               PopupMenuItem(
@@ -200,9 +200,10 @@ class GameSearchControls extends StatelessWidget {
             ],
           ),
           if (onClear != null)
-            TextButton(
+            IconButton(
+              tooltip: 'Limpiar búsqueda y filtros',
               onPressed: onClear,
-              child: const Text('Limpiar búsqueda y filtros'),
+              icon: const ExcludeSemantics(child: Icon(Icons.clear)),
             ),
         ],
       ),
@@ -319,18 +320,15 @@ class GameListRow extends StatelessWidget {
     final subtitle = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          result,
-          semanticsLabel: spokenResult,
-          style: Theme.of(context).textTheme.labelLarge,
-        ),
-        Text(details.join(' · ')),
+        Text('$result · ${details.join(' · ')}',
+          semanticsLabel: '$spokenResult · ${details.join(' · ')}',
+          style: Theme.of(context).textTheme.bodySmall),
         if (game.tags['CHADTags'] case final tags? when tags.isNotEmpty)
           Text(tags),
       ],
     );
     final isSelected = selected;
-    return Card.outlined(
+    return LibraryRowSurface(
       child: isSelected != null
           ? CheckboxListTile(
               value: isSelected,
@@ -410,53 +408,19 @@ class _LibraryMenu extends StatelessWidget {
     required this.label,
     required this.items,
     this.onSelected,
+    this.icon = Icons.more_horiz,
   });
   final String label;
+  final IconData icon;
   final List<PopupMenuEntry<String>> items;
   final ValueChanged<String>? onSelected;
 
   @override
-  Widget build(BuildContext context) => Semantics(
-    button: true,
+  Widget build(BuildContext context) => PopupMenuButton<String>(
+    tooltip: label,
     enabled: onSelected != null,
-    child: PopupMenuButton<String>(
-      tooltip: label,
-      enabled: onSelected != null,
-      onSelected: onSelected,
-      itemBuilder: (_) => items,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: 48),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          child: Align(
-            alignment: AlignmentDirectional.centerStart,
-            widthFactor: 1,
-            heightFactor: 1,
-            child: Wrap(
-              spacing: 4,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                Text(
-                  label,
-                  style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                    color: onSelected == null
-                        ? Theme.of(context).disabledColor
-                        : null,
-                  ),
-                ),
-                ExcludeSemantics(
-                  child: Icon(
-                    Icons.expand_more,
-                    color: onSelected == null
-                        ? Theme.of(context).disabledColor
-                        : null,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    ),
+    onSelected: onSelected,
+    icon: ExcludeSemantics(child: Icon(icon)),
+    itemBuilder: (_) => items,
   );
 }

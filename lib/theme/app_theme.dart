@@ -60,8 +60,45 @@ abstract final class AppTheme {
     };
   }
 
-  static ThemeData light(AppAccent accent) => ThemeData(colorScheme: _accent(_light, accent), useMaterial3: true,
-    extensions: [BoardColors.forTheme(accent, Brightness.light)]);
-  static ThemeData dark(AppAccent accent) => ThemeData(colorScheme: _accent(_dark, accent), useMaterial3: true,
-    extensions: [BoardColors.forTheme(accent, Brightness.dark)]);
+  static ThemeData light(AppAccent accent) => _build(accent, Brightness.light);
+  static ThemeData dark(AppAccent accent) => _build(accent, Brightness.dark);
+
+  static ThemeData _build(AppAccent accent, Brightness brightness) {
+    final colors = _accent(brightness == Brightness.light ? _light : _dark, accent);
+    final base = ThemeData(colorScheme: colors, useMaterial3: true);
+    return base.copyWith(
+      scaffoldBackgroundColor: colors.surface,
+      extensions: [BoardColors.forTheme(accent, brightness)],
+      appBarTheme: AppBarTheme(
+        backgroundColor: colors.surface,
+        foregroundColor: colors.onSurface,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        scrolledUnderElevation: 0,
+        titleTextStyle: base.textTheme.titleLarge,
+      ),
+      navigationBarTheme: NavigationBarThemeData(
+        height: 64,
+        backgroundColor: colors.surface,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
+      ),
+      navigationRailTheme: NavigationRailThemeData(backgroundColor: colors.surface),
+      iconButtonTheme: IconButtonThemeData(style: IconButton.styleFrom(
+        minimumSize: const Size(48, 48),
+      )),
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true,
+        fillColor: colors.surfaceContainerHighest.withValues(alpha: .3),
+        contentPadding: const EdgeInsetsDirectional.symmetric(horizontal: 12, vertical: 12),
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: BorderSide(color: colors.outlineVariant),
+        ),
+      ),
+      dividerTheme: DividerThemeData(color: colors.outlineVariant, space: 1),
+    );
+  }
 }

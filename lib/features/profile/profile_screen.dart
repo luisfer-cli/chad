@@ -4,6 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../models/pgn_database.dart';
 import '../../services/database_store.dart';
 import '../../services/profile_games_client.dart';
+import '../library/library_overview.dart';
 
 /// Stores only public usernames; downloads each service to a new local database.
 class ProfileScreen extends StatefulWidget {
@@ -191,31 +192,35 @@ class _ProfileScreenState extends State<ProfileScreen> {
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('Perfil')),
-    body: SafeArea(child: ListView(padding: const EdgeInsets.all(16), children: [
-      Text('Cuentas de ajedrez', style: Theme.of(context).textTheme.headlineSmall),
-      const Text('Guarda tus usuarios públicos y descarga sus partidas. No se solicitan contraseñas.'),
-      const SizedBox(height: 16),
+    body: SafeArea(child: Center(child: ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: libraryContentWidth),
+      child: ListView(padding: const EdgeInsetsDirectional.fromSTEB(16, 8, 16, 24), children: [
+      const SizedBox(height: 8),
       if (_loading) const Text('Cargando perfil…') else Form(
         key: _form, autovalidateMode: AutovalidateMode.onUserInteraction,
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           TextFormField(controller: _lichess, enabled: !_busy, validator: _validate,
             textInputAction: TextInputAction.next, autocorrect: false,
-            decoration: const InputDecoration(labelText: 'Usuario de Lichess', border: OutlineInputBorder())),
+            decoration: const InputDecoration(labelText: 'Usuario de Lichess')),
           const SizedBox(height: 12),
           TextFormField(controller: _chessCom, enabled: !_busy, validator: _validate,
             textInputAction: TextInputAction.done, autocorrect: false,
-            decoration: const InputDecoration(labelText: 'Usuario de Chess.com', border: OutlineInputBorder())),
+            decoration: const InputDecoration(labelText: 'Usuario de Chess.com')),
           const SizedBox(height: 12),
           Wrap(spacing: 8, runSpacing: 8, children: [
-            OutlinedButton(onPressed: _busy ? null : _save, child: const Text('Guardar perfil')),
             FilledButton.icon(onPressed: _busy ? null : _download,
-              icon: const Icon(Icons.download_outlined), label: const Text('Descargar partidas')),
-            OutlinedButton.icon(onPressed: _busy ? null : _sync,
-              icon: const Icon(Icons.sync), label: const Text('Sincronizar base existente')),
+              icon: const ExcludeSemantics(child: Icon(Icons.download_outlined)),
+              label: const Text('Descargar')),
+            IconButton(onPressed: _busy ? null : _sync,
+              tooltip: 'Sincronizar base existente',
+              icon: const ExcludeSemantics(child: Icon(Icons.sync))),
+            IconButton(onPressed: _busy ? null : _save,
+              tooltip: 'Guardar perfil',
+              icon: const ExcludeSemantics(child: Icon(Icons.save_outlined))),
+            const _ProfileHelp(),
           ]),
         ])),
       const SizedBox(height: 12),
-      const Text('Descargar crea una base nueva. Sincronizar añade partidas nuevas a la base elegida sin modificar sus partidas existentes; compara identificadores del servicio y descarga el historial completo.'),
       if (_busy) const Padding(padding: EdgeInsets.symmetric(vertical: 8), child: LinearProgressIndicator()),
       if (_error != null) Semantics(liveRegion: true, child: Text(_error!)),
       for (final entry in _messages.entries) Semantics(liveRegion: true,
@@ -224,6 +229,23 @@ class _ProfileScreenState extends State<ProfileScreen> {
         title: Text(database.name), subtitle: Text('${database.games.length} partidas'),
         trailing: TextButton(onPressed: _busy ? null : () => Navigator.pop(context, database), child: const Text('Abrir')),
       ),
-    ])),
+    ])))),
+  );
+}
+
+class _ProfileHelp extends StatelessWidget {
+  const _ProfileHelp();
+
+  @override
+  Widget build(BuildContext context) => IconButton(
+    tooltip: 'Ayuda de cuentas',
+    icon: const ExcludeSemantics(child: Icon(Icons.help_outline)),
+    onPressed: () => showDialog<void>(context: context, builder: (context) => AlertDialog(
+      title: const Text('Cuentas públicas'),
+      content: const Text('No necesitas contraseña. Descargar crea una base nueva. '
+        'Sincronizar descarga el historial completo y añade solo las partidas nuevas '
+        'a la base que elijas, sin cambiar las existentes.'),
+      actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cerrar'))],
+    )),
   );
 }

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../models/game_statistics.dart';
 import '../../models/pgn_database.dart';
+import 'library_overview.dart';
 
 class GameStatisticsScreen extends StatelessWidget {
   GameStatisticsScreen({required this.database, super.key})
@@ -18,28 +19,68 @@ class GameStatisticsScreen extends StatelessWidget {
         return count != 0 ? count : a.key.compareTo(b.key);
       });
     return Scaffold(
-      appBar: AppBar(title: const Text('Estadísticas de partidas')),
-      body: ListView(padding: const EdgeInsets.all(16), children: [
-        Text(database.name, style: Theme.of(context).textTheme.titleLarge),
-        const SizedBox(height: 8),
-        Text('${statistics.total} partidas en toda la base'),
-        if (statistics.total == 0)
-          const Text('Esta base aún no contiene partidas.')
-        else ...[
-          const SizedBox(height: 16),
-          Text('Resultados', style: Theme.of(context).textTheme.titleMedium),
-          Text('Victorias blancas: ${statistics.whiteWins}'),
-          Text('Victorias negras: ${statistics.blackWins}'),
-          Text('Tablas: ${statistics.draws}'),
-          Text('Sin resultado o desconocido: ${statistics.unfinished}'),
-          const SizedBox(height: 16),
-          Text('Aperturas por código ECO', style: Theme.of(context).textTheme.titleMedium),
-          const Text('Según las etiquetas ECO del PGN; no se calculan desde las jugadas.'),
-          if (openings.isEmpty) const Text('No hay códigos ECO registrados.'),
-          for (final entry in openings) Text('${entry.key}: ${entry.value}'),
-          Text('Sin código ECO válido: ${statistics.withoutEco}'),
-        ],
-      ]),
+      appBar: AppBar(title: const Text('Estadísticas')),
+      body: SafeArea(child: Center(child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: libraryContentWidth),
+        child: CustomScrollView(slivers: [
+          SliverPadding(
+            padding: const EdgeInsetsDirectional.fromSTEB(16, 8, 16, 16),
+            sliver: SliverToBoxAdapter(child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                LibraryHeading(database.name, prominent: true),
+                Text('${statistics.total} partidas', style: Theme.of(context).textTheme.bodySmall),
+                if (statistics.total == 0)
+                  const LibraryNotice(text: 'Sin partidas.')
+                else ...[
+                  const SizedBox(height: 16),
+                  const LibraryHeading('Resultados'),
+                  _StatisticRow(label: 'Blancas', count: statistics.whiteWins),
+                  _StatisticRow(label: 'Negras', count: statistics.blackWins),
+                  _StatisticRow(label: 'Tablas', count: statistics.draws),
+                  _StatisticRow(label: 'Sin resultado', count: statistics.unfinished),
+                  const SizedBox(height: 20),
+                  const LibraryHeading('Aperturas · ECO'),
+                  Text('Etiquetas del PGN', style: Theme.of(context).textTheme.bodySmall),
+                  if (openings.isEmpty) const LibraryNotice(text: 'Sin códigos ECO.'),
+                ],
+              ],
+            )),
+          ),
+          if (statistics.total > 0) SliverPadding(
+            padding: const EdgeInsetsDirectional.symmetric(horizontal: 16),
+            sliver: SliverList.builder(
+              itemCount: openings.length,
+              itemBuilder: (context, index) => _StatisticRow(
+                key: ValueKey(openings[index].key),
+                label: openings[index].key, count: openings[index].value,
+              ),
+            ),
+          ),
+          if (statistics.total > 0) SliverPadding(
+            padding: const EdgeInsetsDirectional.fromSTEB(16, 0, 16, 24),
+            sliver: SliverToBoxAdapter(child: _StatisticRow(
+              label: 'Sin ECO', count: statistics.withoutEco,
+            )),
+          ),
+        ]),
+      ))),
     );
   }
+}
+
+class _StatisticRow extends StatelessWidget {
+  const _StatisticRow({required this.label, required this.count, super.key});
+  final String label;
+  final int count;
+
+  @override
+  Widget build(BuildContext context) => LibraryRowSurface(child: Padding(
+    padding: const EdgeInsetsDirectional.symmetric(vertical: 12),
+    child: Row(children: [
+      Expanded(child: Text(label)),
+      const SizedBox(width: 16),
+      Text('$count', style: Theme.of(context).textTheme.titleMedium),
+    ]),
+  ));
 }

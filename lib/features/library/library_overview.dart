@@ -44,7 +44,7 @@ class LibraryOverview extends StatelessWidget {
           physics: const AlwaysScrollableScrollPhysics(),
           slivers: [
             SliverPadding(
-              padding: const EdgeInsetsDirectional.fromSTEB(16, 16, 16, 8),
+              padding: const EdgeInsetsDirectional.fromSTEB(16, 4, 16, 8),
               sliver: SliverToBoxAdapter(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -54,8 +54,7 @@ class LibraryOverview extends StatelessWidget {
                       onCreate: onCreate,
                       searchingPosition: searchingPosition,
                       error: actionError,
-                    ),
-                    _LibraryUtilities(
+                      count: databases.length,
                       onIndexed: databases.isEmpty ? null : onIndexed,
                       onTrash: onTrash,
                     ),
@@ -67,9 +66,6 @@ class LibraryOverview extends StatelessWidget {
               padding: const EdgeInsetsDirectional.fromSTEB(16, 8, 16, 24),
               sliver: SliverMainAxisGroup(
                 slivers: [
-                  const SliverToBoxAdapter(
-                    child: LibraryHeading('Bases de partidas'),
-                  ),
                   switch ((loadStatus, databases.isEmpty)) {
                     (LibraryLoadStatus.loading, true) =>
                       SliverToBoxAdapter(
@@ -94,7 +90,7 @@ class LibraryOverview extends StatelessWidget {
                     (LibraryLoadStatus.ready, true) => const SliverToBoxAdapter(
                       child: LibraryNotice(
                         text:
-                            'Aún no hay bases. Importa un PGN o crea una base vacía para empezar.',
+                            'Sin bases. Importa un PGN o crea una nueva.',
                       ),
                     ),
                     _ => SliverList.builder(
@@ -141,8 +137,14 @@ class _LibraryIntro extends StatelessWidget {
     this.onCreate,
     required this.searchingPosition,
     this.error,
+    required this.count,
+    required this.onTrash,
+    this.onIndexed,
   });
 
+  final int count;
+  final VoidCallback onTrash;
+  final VoidCallback? onIndexed;
   final VoidCallback? onImport, onCreate;
   final bool searchingPosition;
   final String? error;
@@ -151,9 +153,16 @@ class _LibraryIntro extends StatelessWidget {
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      const LibraryHeading('Tu biblioteca', prominent: true),
-      const Text('Chess Advanced Databases'),
-      const SizedBox(height: 12),
+      Row(children: [
+        Expanded(child: LibraryHeading('Bases · $count')),
+        IconButton(
+          tooltip: 'Nueva base',
+          onPressed: onCreate,
+          icon: const ExcludeSemantics(child: Icon(Icons.create_new_folder_outlined)),
+        ),
+        _LibraryUtilities(onIndexed: onIndexed, onTrash: onTrash),
+      ]),
+      const SizedBox(height: 4),
       Wrap(
         spacing: 8,
         runSpacing: 8,
@@ -163,18 +172,11 @@ class _LibraryIntro extends StatelessWidget {
             icon: const ExcludeSemantics(child: Icon(Icons.file_open_outlined)),
             label: const Text('Importar PGN'),
           ),
-          OutlinedButton.icon(
-            onPressed: onCreate,
-            icon: const ExcludeSemantics(
-              child: Icon(Icons.create_new_folder_outlined),
-            ),
-            label: const Text('Nueva base'),
-          ),
         ],
       ),
       if (searchingPosition)
         const LibraryNotice(
-          text: 'Elige una base para buscar la posición del tablero.',
+          text: 'Elige una base para buscar la posición.',
         ),
       if (error != null) LibraryNotice(text: error!),
     ],
@@ -201,15 +203,18 @@ class _DatabaseTile extends StatelessWidget {
       if (database.gameCount case final count?)
         '$count ${count == 1 ? 'partida' : 'partidas'}',
     ];
-    return Card.outlined(
+    return LibraryRowSurface(
       child: Semantics(
         button: true,
+        sortKey: const OrdinalSortKey(1),
         child: ListTile(
           minTileHeight: 56,
           leading: const ExcludeSemantics(child: Icon(Icons.storage_outlined)),
           title: Text(database.name),
           subtitle: detail.isEmpty ? null : Text(detail.join(' · ')),
-          trailing: const ExcludeSemantics(child: Icon(Icons.chevron_right)),
+          trailing: ExcludeSemantics(child: Icon(
+            isOpening ? Icons.hourglass_top : isOpen ? Icons.folder_open_outlined : Icons.chevron_right,
+          )),
           onTap: onOpen,
         ),
       ),
@@ -223,39 +228,32 @@ class _LibraryUtilities extends StatelessWidget {
   final VoidCallback onTrash;
 
   @override
-  Widget build(BuildContext context) => ExpansionTile(
-    tilePadding: EdgeInsets.zero,
-    expansionAnimationStyle: MediaQuery.disableAnimationsOf(context)
-        ? AnimationStyle.noAnimation
-        : null,
-    title: const Text('Herramientas de biblioteca'),
-    children: [
-      if (onIndexed != null)
-        Semantics(
-          button: true,
-          child: ListTile(
-            leading: const ExcludeSemantics(
-              child: Icon(Icons.view_list_outlined),
-            ),
-            title: const Text('Explorar base indexada'),
-            subtitle: const Text(
-              'Consulta archivos grandes sin cargar todas las partidas.',
-            ),
-            onTap: onIndexed,
-          ),
-        ),
-      Semantics(
-        button: true,
-        child: ListTile(
-          leading: const ExcludeSemantics(
-            child: Icon(Icons.restore_from_trash_outlined),
-          ),
-          title: const Text('Papelera de bases'),
-          subtitle: const Text('Recupera bases eliminadas.'),
-          onTap: onTrash,
-        ),
-      ),
+  Widget build(BuildContext context) => PopupMenuButton<String>(
+    tooltip: 'Herramientas de biblioteca',
+    icon: const ExcludeSemantics(child: Icon(Icons.more_horiz)),
+    onSelected: (value) {
+      if (value == 'indexed') onIndexed?.call();
+      if (value == 'trash') onTrash();
+    },
+    itemBuilder: (_) => [
+      PopupMenuItem(value: 'indexed', enabled: onIndexed != null,
+        child: const Text('Explorar base indexada')),
+      const PopupMenuItem(value: 'trash', child: Text('Papelera de bases')),
     ],
+  );
+}
+
+/// Flat rows keep the content, rather than a stack of cards, in focus.
+class LibraryRowSurface extends StatelessWidget {
+  const LibraryRowSurface({required this.child, super.key});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => DecoratedBox(
+    decoration: BoxDecoration(border: Border(
+      bottom: BorderSide(color: Theme.of(context).colorScheme.outlineVariant),
+    )),
+    child: child,
   );
 }
 

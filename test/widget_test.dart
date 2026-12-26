@@ -36,7 +36,9 @@ void main() {
   testWidgets('muestra la identidad de CHAD', (tester) async {
     await tester.pumpWidget(ChadApp(repertoireLoader: () async => []));
 
-    expect(find.text('Chess Advanced Databases'), findsOneWidget);
+    expect(find.text('Chess Advanced Databases'), findsNothing);
+    expect(find.text('Tu biblioteca'), findsNothing);
+    expect(find.byTooltip('Nueva base'), findsOneWidget);
     expect(find.text('CHAD'), findsOneWidget);
   });
 
@@ -78,7 +80,7 @@ void main() {
     expect(find.text('dos.pgn'), findsOneWidget);
     await tester.binding.handlePopRoute();
     await advanceUi(tester);
-    expect(find.text('Bases de partidas'), findsOneWidget);
+    expect(find.text('Bases · 2'), findsOneWidget);
     await tester.tap(find.text('uno.pgn'));
     await advanceUi(tester);
     expect(find.text('Ana'), findsOneWidget);
@@ -93,21 +95,23 @@ void main() {
     await tester.pumpWidget(ChadApp(databaseStore: _NavigationStore()));
     await advanceUi(tester);
     expect(find.text('Importar PGN'), findsOneWidget);
-    expect(find.text('Nueva base'), findsOneWidget);
+    expect(find.byTooltip('Nueva base'), findsOneWidget);
     expect(find.text('Buscar partidas'), findsNothing);
-    await tester.tap(find.text('Herramientas de biblioteca'));
+    await tester.tap(find.byTooltip('Herramientas de biblioteca'));
     await advanceUi(tester);
     expect(find.text('Explorar base indexada'), findsOneWidget);
     expect(find.text('Papelera de bases'), findsOneWidget);
+    await tester.tapAt(const Offset(8, 300));
+    await advanceUi(tester);
     await tester.ensureVisible(find.text('uno.pgn'));
     await tester.tap(find.text('uno.pgn'));
     await advanceUi(tester);
     expect(find.text('Importar PGN'), findsNothing);
     expect(find.text('Buscar partidas'), findsOneWidget);
-    expect(find.text('Gestionar base'), findsOneWidget);
-    await tester.tap(find.text('Estadísticas'));
+    expect(find.byTooltip('Gestionar base'), findsOneWidget);
+    await tester.tap(find.byTooltip('Estadísticas'));
     await advanceUi(tester);
-    expect(find.text('Estadísticas de partidas'), findsOneWidget);
+    expect(find.text('Estadísticas'), findsOneWidget);
   });
 
   testWidgets('el perfil se abre desde ajustes', (tester) async {
