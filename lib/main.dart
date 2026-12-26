@@ -208,7 +208,7 @@ class _ChadHomePageState extends State<ChadHomePage> {
       ),
       body: Column(children: [
         if (_importing || _openingRecent != null)
-          const Semantics(label: 'Abriendo PGN', child: LinearProgressIndicator()),
+          Semantics(label: 'Abriendo PGN', child: const LinearProgressIndicator()),
         Expanded(child: Row(children: [
         SizedBox(width: wide ? railWidth : 0, child: wide ? LayoutBuilder(builder: (context, constraints) =>
           SingleChildScrollView(child: SizedBox(
