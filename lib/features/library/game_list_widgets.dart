@@ -35,6 +35,7 @@ class DatabaseListHeader extends StatelessWidget {
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
           IconButton.filledTonal(
+            constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
             tooltip: 'Agregar partida',
             onPressed: onAdd,
             icon: const ExcludeSemantics(child: Icon(Icons.add)),
