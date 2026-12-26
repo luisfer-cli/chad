@@ -18,8 +18,8 @@ class WoodpeckerSet {
 /// Owns independent copies of the PGN problems and transactional round progress.
 class WoodpeckerStore {
   WoodpeckerStore({DatabaseFactory? factory, String? databasePath})
-      : _factory = factory ?? databaseFactory, _path = databasePath;
-  final DatabaseFactory _factory;
+      : _factory = factory, _path = databasePath;
+  final DatabaseFactory? _factory;
   final String? _path;
   Future<Database>? _opening;
 
@@ -29,8 +29,9 @@ class WoodpeckerStore {
   });
 
   Future<Database> _open() async {
-    final filename = _path ?? path.join(await _factory.getDatabasesPath(), 'woodpecker.db');
-    return _factory.openDatabase(filename, options: OpenDatabaseOptions(version: 1,
+    final factory = _factory ?? databaseFactory;
+    final filename = _path ?? path.join(await factory.getDatabasesPath(), 'woodpecker.db');
+    return factory.openDatabase(filename, options: OpenDatabaseOptions(version: 1,
       onConfigure: (db) => db.execute('PRAGMA foreign_keys = ON'),
       onCreate: (db, _) async {
         await db.execute('''CREATE TABLE sets (
