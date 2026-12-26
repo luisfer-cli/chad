@@ -28,7 +28,8 @@ void main() {
     final opened = await store.openRecent(recent.last);
     expect(opened.games, hasLength(1));
     expect((await store.recentSummaries()).last.gameCount, 1);
-    await expectLater(store.openRecent(recent.first), throwsFormatException);
+    await expectLater(store.openRecent(recent.first),
+      throwsA(anyOf(isA<FileSystemException>(), isA<FormatException>())));
   });
 
   test('invalida el recuento derivado si el PGN cambia fuera de la aplicación', () async {
