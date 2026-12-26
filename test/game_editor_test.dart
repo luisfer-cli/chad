@@ -22,7 +22,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('1. e4'), findsNothing);
     expect(find.text('Análisis del motor'), findsNothing);
-    expect(tester.widget<IconButton>(find.byTooltip('Siguiente')).onPressed, isNull);
+    final nextButton = find.byWidgetPredicate((widget) =>
+      widget is IconButton && widget.tooltip == 'Siguiente');
+    expect(tester.widget<IconButton>(nextButton).onPressed, isNull);
     await tester.tap(find.byTooltip('Mostrar jugadas siguientes'));
     await tester.pumpAndSettle();
     expect(find.text('1. e4'), findsOneWidget);
@@ -138,7 +140,7 @@ void main() {
       widget.properties.label == '1... e5' && widget.properties.selected == true), findsOneWidget);
   });
 
-  testWidgets('el árbol integrado muestra variantes y subvariantes indentadas', (tester) async {
+  testWidgets('el árbol integrado muestra variantes y subvariantes entre paréntesis', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(800, 1200);
     addTearDown(tester.view.resetPhysicalSize);
@@ -149,10 +151,8 @@ void main() {
     ))));
     expect(find.text('1... c5'), findsOneWidget);
     expect(find.text('2. Nc3'), findsOneWidget);
-    expect(tester.getTopLeft(find.text('2. Nc3')).dx,
-      greaterThan(tester.getTopLeft(find.text('1... c5')).dx));
-    expect(find.byWidgetPredicate((widget) => widget is Icon &&
-      widget.semanticLabel == 'Variante nivel 2'), findsOneWidget);
+    expect(find.text('('), findsNWidgets(2));
+    expect(find.text(')'), findsNWidgets(2));
   });
 
   testWidgets('el árbol se desplaza a la posición actual en partidas largas', (tester) async {

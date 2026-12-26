@@ -152,7 +152,7 @@ class _ChadHomePageState extends State<ChadHomePage> {
     // Leave room for complete labels and grow with the user's text size while
     // preserving space for the current module on smaller landscape windows.
     final labelScale = (MediaQuery.textScalerOf(context).scale(14) / 14).clamp(1.0, 3.0);
-    final railWidth = wide ? (112.0 * labelScale).clamp(112.0, size.width * .35).toDouble() : 0.0;
+    final railWidth = wide ? (180.0 * labelScale).clamp(180.0, size.width * .45).toDouble() : 0.0;
     final railHeight = 360.0 * labelScale;
     return Scaffold(
       appBar: AppBar(

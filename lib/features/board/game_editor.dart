@@ -685,9 +685,10 @@ class _MoveTreePanel extends StatelessWidget {
         final white = node.parent!.position.turn == chess.Side.white;
         final full = moveText(node);
         final label = white || first ? full : full.substring(full.indexOf(' ') + 1);
+        final move = node;
         items.add(_TreeMoveButton(label: label, fullLabel: full,
-          selected: identical(node, current), onTap: () => onSelect(node),
-          onLongPress: onActions == null ? null : () => onActions!(node)));
+          selected: identical(move, current), onTap: () => onSelect(move),
+          onLongPress: onActions == null ? null : () => onActions!(move)));
         if (!hideFuture && identical(node, node.parent!.children.first)) {
           for (final alternate in node.parent!.children.skip(1)) {
             addLine(alternate, variation: true);
