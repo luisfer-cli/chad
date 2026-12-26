@@ -13,6 +13,45 @@ class _FailingRemoveStore extends DatabaseStore {
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
+  test('sincroniza por ID sin sobrescribir anotaciones y rechaza identificadores ausentes', () async {
+    final directory = await Directory.systemTemp.createTemp('chad_sync_');
+    addTearDown(() => directory.delete(recursive: true));
+    const existing = '[Event "Lichess"]\n[Site "https://lichess.org/abcdefgh"]\n\n1. e4 {nota local} *';
+    const repeated = '[Event "Lichess"]\n[Site "https://lichess.org/abcdefgh"]\n\n1. e4 *';
+    const added = '[Event "Lichess"]\n[Site "https://lichess.org/ijklmnop"]\n\n1. d4 *';
+    final file = File('${directory.path}/sync.pgn');
+    await file.writeAsString(existing);
+    final db = PgnDatabase(name: 'sync.pgn', path: file.path, games: PgnGame.parseAll(existing));
+    final store = DatabaseStore();
+    final (updated, count) = await store.syncProfileGames(db, '$repeated\n\n$added\n\n$added', provider: 'lichess');
+    expect(count, 1);
+    expect(updated.games, hasLength(2));
+    expect(updated.games.first.raw, existing);
+    expect((await store.syncProfileGames(updated, '$repeated\n\n$added', provider: 'lichess')).$2, 0);
+    await expectLater(store.syncProfileGames(updated, '[Event "Sin ID"]\n\n1. e4 *', provider: 'lichess'), throwsFormatException);
+    expect(await file.readAsString(), contains('{nota local}'));
+  });
+
+  test('unifica jugadores con copia y rechaza una base modificada externamente', () async {
+    final directory = await Directory.systemTemp.createTemp('chad_names_');
+    addTearDown(() => directory.delete(recursive: true));
+    const source = '[Event "Torneo"]\n[White "A. Perez"]\n[Black "Perez, Ana"]\n\n1. e4 {A. Perez} *\n\n'
+      '[Event "Torneo"]\n[White "Otro"]\n[Black "A. Perez"]\n\n1. d4 *';
+    final file = File('${directory.path}/nombres.pgn');
+    await file.writeAsString(source);
+    final db = PgnDatabase(name: 'nombres.pgn', path: file.path, games: PgnGame.parseAll(source));
+    final store = DatabaseStore();
+    final (updated, backup) = await store.normalizeNames(db, players: true, from: 'A. Perez', to: 'Perez, Ana');
+    expect(updated.games.first.white, 'Perez, Ana');
+    expect(updated.games.last.black, 'Perez, Ana');
+    expect(updated.games.first.raw, contains('{A. Perez}'));
+    expect(backup, isNotNull);
+    expect(await backup!.readAsString(), source);
+    await expectLater(store.normalizeNames(db, players: true, from: 'A. Perez', to: 'Otro'), throwsStateError);
+    final restored = await store.restoreBackup(updated, backup!);
+    expect(restored.games.first.white, 'A. Perez');
+  });
+
   test('las bases recientes no leen PGN hasta abrir la base seleccionada', () async {
     final directory = await Directory.systemTemp.createTemp('chad_recent_');
     addTearDown(() => directory.delete(recursive: true));

@@ -11,6 +11,7 @@ import 'features/analysis/woodpecker_screen.dart';
 import 'features/board/free_board_screen.dart';
 import 'features/library/create_game_screen.dart';
 import 'features/library/game_filter_screen.dart';
+import 'features/library/indexed_database_screen.dart';
 import 'features/library/saved_filters_screen.dart';
 import 'features/library/trash_screen.dart';
 import 'features/settings/settings_screen.dart';
@@ -127,11 +128,40 @@ class _ChadHomePageState extends State<ChadHomePage> {
     }
   }
 
+  Future<void> _browseIndexed() async {
+    if (_recent.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Importa una base PGN primero.')));
+      return;
+    }
+    final selected = await showDialog<RecentDatabase>(context: context, builder: (context) => SimpleDialog(
+      title: const Text('Explorar base indexada'),
+      children: [for (final item in _recent) SimpleDialogOption(
+        onPressed: () => Navigator.pop(context, item), child: Text(item.name))],
+    ));
+    if (!mounted || selected == null) return;
+    await Navigator.of(context).push(MaterialPageRoute(builder: (_) => IndexedDatabaseScreen(database: selected)));
+  }
+
+  Future<void> _chooseRecentDatabase() async {
+    final choices = _recent.where((item) => !_tabs.any((tab) => tab.path == item.path)).toList();
+    if (choices.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('No hay otras bases recientes. Importa o crea una base.')));
+      return;
+    }
+    final selected = await showDialog<RecentDatabase>(context: context, builder: (context) => SimpleDialog(
+      title: const Text('Abrir otra base'),
+      children: [for (final item in choices) SimpleDialogOption(
+        onPressed: () => Navigator.pop(context, item), child: Text(item.name))],
+    ));
+    if (selected != null && mounted) await _openRecent(selected);
+  }
+
   void _open(PgnDatabase database) {
     final existing = _tabs.indexWhere((tab) => tab.path == database.path);
     setState(() {
       _selectedTab = existing < 0 ? _tabs.length : existing;
-      if (existing < 0) _tabs.add(database);
+      if (existing < 0) { _tabs.add(database); } else { _tabs[existing] = database; }
       _section = 0;
     });
   }
@@ -202,8 +232,11 @@ class _ChadHomePageState extends State<ChadHomePage> {
             onPressed: _import,
             icon: const Icon(Icons.file_open_outlined),
           ),
-          IconButton(tooltip: 'Perfil', onPressed: _openProfile,
-            icon: const Icon(Icons.account_circle_outlined)),
+          if (_section == 0) IconButton(tooltip: 'Explorar base indexada',
+            onPressed: _browseIndexed, icon: const Icon(Icons.view_list)),
+          if (_section == 0 && hasDatabase) IconButton(
+            tooltip: 'Abrir otra base reciente', onPressed: _chooseRecentDatabase,
+            icon: const Icon(Icons.library_add_outlined)),
         ],
       ),
       body: Column(children: [
@@ -242,7 +275,7 @@ class _ChadHomePageState extends State<ChadHomePage> {
         }),
         RepertoireScreen(refreshToken: _repertoireRefresh, loadItems: widget.repertoireLoader),
         const WoodpeckerScreen(),
-        const SettingsScreen(),
+        SettingsScreen(onOpenProfile: _openProfile),
       ])),
       ])),
       ]),
@@ -456,6 +489,40 @@ class _ChadHomePageState extends State<ChadHomePage> {
   }
 }
 
+class _ReviewNavigator extends StatefulWidget {
+  const _ReviewNavigator({required this.database, required this.indexes,
+    required this.initialIndex, this.initialFen});
+  final PgnDatabase database;
+  final List<int> indexes;
+  final int initialIndex;
+  final String? initialFen;
+
+  @override
+  State<_ReviewNavigator> createState() => _ReviewNavigatorState();
+}
+
+class _ReviewNavigatorState extends State<_ReviewNavigator> {
+  late int _cursor = widget.indexes.indexOf(widget.initialIndex);
+  late String? _initialFen = widget.initialFen;
+
+  void _navigate(int offset) {
+    setState(() { _cursor += offset; _initialFen = null; });
+    ReviewProgress.save(widget.database, widget.indexes[_cursor], null);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final index = widget.indexes[_cursor];
+    return GameReviewScreen(
+      key: ValueKey(index), game: widget.database.games[index], initialFen: _initialFen,
+      onPositionChanged: (fen) => ReviewProgress.save(widget.database, index, fen),
+      onPreviousGame: _cursor > 0 ? () => _navigate(-1) : null,
+      onNextGame: _cursor + 1 < widget.indexes.length ? () => _navigate(1) : null,
+      gameNumber: _cursor + 1, gameCount: widget.indexes.length,
+    );
+  }
+}
+
 /// A lazy view of original game indexes; does not duplicate the entire list.
 class _IndexedGames extends ListBase<(int, PgnGame)> {
   _IndexedGames(this._games);
@@ -572,13 +639,15 @@ class _GameListScreenState extends State<GameListScreen> {
 
   Future<void> _openReview(int index, {String? initialFen}) async {
     final database = widget.database;
-    final game = database.games[index];
+    final indexes = _visibleGames.where((item) =>
+      widget.positionFilter == null || _positionMatches?.contains(item.$1) == true)
+      .map((item) => item.$1).toList();
+    if (!indexes.contains(index)) indexes.insert(0, index);
     await ReviewProgress.save(database, index, initialFen);
     if (!mounted || !identical(widget.database, database)) return;
     setState(() => _reviewProgress = ReviewProgress(index, initialFen));
-    await Navigator.of(context).push(MaterialPageRoute(builder: (_) => GameReviewScreen(
-      game: game, initialFen: initialFen,
-      onPositionChanged: (fen) => ReviewProgress.save(database, index, fen),
+    await Navigator.of(context).push(MaterialPageRoute(builder: (_) => _ReviewNavigator(
+      database: database, indexes: indexes, initialIndex: index, initialFen: initialFen,
     )));
     if (mounted && identical(widget.database, database)) await _loadReviewProgress();
   }
@@ -864,12 +933,25 @@ class _GameListScreenState extends State<GameListScreen> {
   Future<void> _selectDuplicates() async {
     if (_busy) return;
     final database = widget.database;
+    final mode = await showDialog<String>(context: context, builder: (context) => SimpleDialog(
+      title: const Text('Detectar duplicados'),
+      children: [
+        SimpleDialogOption(onPressed: () => Navigator.pop(context, 'exact'),
+          child: const Text('PGN idéntico')),
+        SimpleDialogOption(onPressed: () => Navigator.pop(context, 'game'),
+          child: const Text('Mismos jugadores, fecha y jugadas principales')),
+        const Padding(padding: EdgeInsets.all(16), child: Text(
+          'La segunda opción puede incluir partidas con distintas anotaciones o variantes. Revisa cada candidata antes de eliminar.')),
+      ],
+    ));
+    if (!mounted || mode == null || widget.database != database) return;
     setState(() => _busy = true);
     try {
-      final duplicates = await compute(findExactDuplicateIndexes, database.games.map((game) => game.raw).toList());
+      final duplicates = await compute(mode == 'exact' ? findExactDuplicateIndexes : findGameDuplicateCandidates,
+        database.games.map((game) => game.raw).toList());
       if (!mounted || widget.database != database) return;
       if (duplicates.isEmpty) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('No hay duplicados exactos.')));
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('No se encontraron duplicados con estos criterios.')));
         return;
       }
       setState(() {
@@ -882,9 +964,82 @@ class _GameListScreenState extends State<GameListScreen> {
       if (widget.positionFilter != null) widget.onClearPosition?.call();
       _startGameSearch();
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text('Duplicados exactos seleccionados. Revisa la selección antes de eliminar.')));
+        content: Text('Posibles duplicados seleccionados. Revisa las partidas antes de eliminar.')));
     } catch (_) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('No se pudieron buscar duplicados.')));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<String?> _chooseName(String title, List<String> names) => showDialog<String>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: Text(title),
+      content: SizedBox(width: 400, height: 360, child: ListView.builder(
+        shrinkWrap: true, itemCount: names.length,
+        itemBuilder: (context, index) => ListTile(title: Text(names[index]),
+          onTap: () => Navigator.pop(context, names[index])),
+      )),
+      actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancelar'))],
+    ),
+  );
+
+  Future<void> _normalizeNames() async {
+    if (_busy) return;
+    final database = widget.database;
+    final players = await showDialog<bool>(context: context, builder: (context) => SimpleDialog(
+      title: const Text('Unificar nombres'),
+      children: [
+        SimpleDialogOption(onPressed: () => Navigator.pop(context, true), child: const Text('Jugadores')),
+        SimpleDialogOption(onPressed: () => Navigator.pop(context, false), child: const Text('Torneos')),
+      ],
+    ));
+    if (!mounted || players == null || widget.database != database) return;
+    final tags = players ? ['White', 'Black'] : ['Event'];
+    final names = <String>{};
+    for (final game in database.games) {
+      for (final tag in tags) {
+        final name = game.tags[tag];
+        if (name != null && name.trim().isNotEmpty && name != '?' && !name.contains(RegExp(r'["\\\r\n]'))) names.add(name);
+      }
+    }
+    final sorted = names.toList()..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    if (sorted.length < 2) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Se necesitan al menos dos nombres distintos.')));
+      return;
+    }
+    final from = await _chooseName('Nombre que se reemplazará', sorted);
+    if (!mounted || from == null || widget.database != database) return;
+    final to = await _chooseName('Nombre que se conservará', sorted.where((name) => name != from).toList());
+    if (!mounted || to == null || widget.database != database) return;
+    final count = database.games.where((game) => tags.any((tag) => game.tags[tag] == from)).length;
+    final confirmed = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
+      title: Text('Actualizar $count partidas'),
+      content: Text('Reemplazar «$from» por «$to». Se creará una copia de seguridad. Comprueba que sean la misma persona o torneo.'),
+      actions: [TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancelar')),
+        FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Unificar'))],
+    ));
+    if (!mounted || confirmed != true || widget.database != database) return;
+    setState(() => _busy = true);
+    try {
+      final store = DatabaseStore();
+      final (updated, backup) = await store.normalizeNames(database, players: players, from: from, to: to);
+      if (!mounted) return;
+      widget.onDatabaseChanged(updated);
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$count partidas actualizadas.'),
+        action: backup == null ? null : SnackBarAction(label: 'Deshacer', onPressed: () async {
+          try {
+            final restored = await store.restoreBackup(updated, backup);
+            if (mounted) widget.onDatabaseChanged(restored);
+          } catch (_) {
+            if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+              content: Text('No se pudo deshacer. Revisa las copias de seguridad.')));
+          }
+        })));
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('No se pudo actualizar. Comprueba que la base no haya cambiado.')));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -1026,6 +1181,8 @@ class _GameListScreenState extends State<GameListScreen> {
         ListTile(
           title: Text(widget.database.name, maxLines: 1, overflow: TextOverflow.ellipsis),
           trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+            IconButton(tooltip: 'Seleccionar partidas', icon: const Icon(Icons.checklist),
+              onPressed: _busy || _selecting ? null : () => setState(() { _selecting = true; _selected.clear(); })),
             IconButton(tooltip: 'Combinar otra base', icon: const Icon(Icons.merge_type),
               onPressed: _mergeDatabase),
             PopupMenuButton<String>(tooltip: 'Opciones de la base',
@@ -1034,6 +1191,7 @@ class _GameListScreenState extends State<GameListScreen> {
                 if (action == 'restore') { _restoreBackup(); }
                 if (action == 'select') { setState(() { _selecting = true; _selected.clear(); }); }
                 if (action == 'duplicates') { _selectDuplicates(); }
+                if (action == 'normalize') { _normalizeNames(); }
                 if (['info', 'rename', 'duplicate', 'close', 'delete'].contains(action)) {
                   widget.onDatabaseAction?.call(action);
                 }
@@ -1042,7 +1200,8 @@ class _GameListScreenState extends State<GameListScreen> {
                 const PopupMenuItem(value: 'export', child: Text('Exportar PGN')),
                 const PopupMenuItem(value: 'restore', child: Text('Restaurar copia de seguridad')),
                 const PopupMenuItem(value: 'select', child: Text('Seleccionar partidas')),
-                const PopupMenuItem(value: 'duplicates', child: Text('Detectar duplicados exactos')),
+                const PopupMenuItem(value: 'duplicates', child: Text('Detectar duplicados')),
+                const PopupMenuItem(value: 'normalize', child: Text('Unificar jugadores o torneos')),
                 if (widget.onDatabaseAction != null) ...const [
                   PopupMenuItem(value: 'info', child: Text('Información')),
                   PopupMenuItem(value: 'rename', child: Text('Renombrar base')),

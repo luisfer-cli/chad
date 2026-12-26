@@ -1,9 +1,12 @@
 import 'package:flutter/material.dart';
 
 import '../../services/app_settings.dart';
+import '../profile/profile_screen.dart';
 
 class SettingsScreen extends StatelessWidget {
-  const SettingsScreen({super.key});
+  const SettingsScreen({this.onOpenProfile, super.key});
+
+  final VoidCallback? onOpenProfile;
 
   @override
   Widget build(BuildContext context) {
@@ -20,6 +23,16 @@ class SettingsScreen extends StatelessWidget {
             title: const Text('No se pudieron guardar algunos ajustes.'),
             trailing: TextButton(onPressed: settings.retryFailed, child: const Text('Reintentar')),
           )),
+          Text('Cuenta', style: theme.textTheme.titleMedium),
+          Card(child: ListTile(
+            leading: const Icon(Icons.account_circle_outlined),
+            title: const Text('Perfil y cuentas'),
+            subtitle: const Text('Usuarios de Lichess y Chess.com, descargas y sincronización.'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: onOpenProfile ?? () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const ProfileScreen())),
+          )),
+          const SizedBox(height: 16),
           Text('Apariencia', style: theme.textTheme.titleMedium),
           Card(child: Padding(padding: const EdgeInsets.all(16), child:
             DropdownButtonFormField<ThemeMode>(

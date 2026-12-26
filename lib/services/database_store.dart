@@ -350,6 +350,97 @@ class DatabaseStore {
     return (PgnDatabase(name: database.name, path: database.path, games: games), backup);
   }
 
+  /// Appends previously unseen provider game IDs without changing local games.
+  /// Rejects unknown IDs instead of guessing whether a game is a duplicate.
+  Future<(PgnDatabase, int)> syncProfileGames(PgnDatabase database, String source, {required String provider}) async {
+    if (provider != 'lichess' && provider != 'chesscom') throw const FormatException('Servicio desconocido.');
+    final content = source.trim();
+    if (content.isEmpty || !RegExp(r'^\[Event\s+"').hasMatch(content)) {
+      throw const FormatException('PGN no reconocido.');
+    }
+    final incoming = await _parse(content);
+    if (incoming.isEmpty) throw const FormatException('No hay partidas.');
+    final original = await _validatedSource(database);
+    String? gameId(PgnGame game) {
+      for (final tag in ['Site', 'Link']) {
+        final uri = Uri.tryParse(game.tags[tag] ?? '');
+        if (uri == null || uri.scheme != 'https' || uri.hasPort || uri.userInfo.isNotEmpty) continue;
+        final host = uri.host.toLowerCase();
+        if (provider == 'lichess' && host == 'lichess.org') {
+          final match = RegExp(r'^/([A-Za-z0-9]{8})(?:/)?$').firstMatch(uri.path);
+          if (match != null) return match.group(1);
+        }
+        if (provider == 'chesscom' && (host == 'www.chess.com' || host == 'chess.com')) {
+          final match = RegExp(r'^/game/(live|daily)/([0-9]+)/?$').firstMatch(uri.path);
+          if (match != null) return '${match.group(1)}/${match.group(2)}';
+        }
+      }
+      return null;
+    }
+    final ids = <String>{};
+    for (final game in database.games) {
+      final id = gameId(game);
+      if (id == null) throw const FormatException('La base contiene partidas sin identificador del servicio.');
+      ids.add(id);
+    }
+    final added = <String>[];
+    for (final game in incoming) {
+      final id = gameId(game);
+      if (id == null) throw const FormatException('La descarga contiene partidas sin identificador del servicio.');
+      if (ids.add(id)) added.add(game.raw);
+    }
+    if (added.isEmpty) return (database, 0);
+    final updated = '$original${original.isEmpty ? '' : '\n\n'}${added.join('\n\n')}\n';
+    final games = await _parse(updated);
+    if (games.length != database.games.length + added.length) throw const FormatException('No se pudo conservar el PGN.');
+    await _writeAtomically(File(database.path), updated, expectedSource: original);
+    return (PgnDatabase(name: database.name, path: database.path, games: games), added.length);
+  }
+
+  /// Replaces an exact player or event name, preserving all other PGN bytes.
+  /// A backup is made and stale database snapshots are rejected.
+  Future<(PgnDatabase, File?)> normalizeNames(PgnDatabase database, {
+    required bool players, required String from, required String to,
+  }) async {
+    if (from.trim().isEmpty || to.trim().isEmpty || from == to ||
+        to.contains(RegExp(r'["\\\r\n]'))) {
+      throw const FormatException('Nombre de destino inválido.');
+    }
+    final source = await _validatedSource(database);
+    final ranges = <(int, int, String)>[];
+    final tags = players ? ['White', 'Black'] : ['Event'];
+    var cursor = 0;
+    for (final game in database.games) {
+      final start = source.indexOf(game.raw, cursor);
+      if (start < 0) throw StateError('No se pudo localizar la partida original.');
+      final end = start + game.raw.length;
+      var replacement = game.raw;
+      for (final tag in tags) {
+        if (game.tags[tag] != from) continue;
+        final pattern = RegExp('^\\[$tag\\s+"([^"\\r\\n]*)"\\][ \\t]*(?=\\r?\$)', multiLine: true);
+        final matches = pattern.allMatches(replacement).toList();
+        if (matches.length != 1 || matches.single.group(1) != from) {
+          throw const FormatException('Cabecera ambigua; no se modificó la base.');
+        }
+        final match = matches.single;
+        final header = match.group(0)!;
+        final valueStart = match.start + header.indexOf('"') + 1;
+        replacement = replacement.replaceRange(valueStart, valueStart + from.length, to);
+      }
+      if (replacement != game.raw) ranges.add((start, end, replacement));
+      cursor = end;
+    }
+    if (ranges.isEmpty) return (database, null);
+    var updated = source;
+    for (final (start, end, replacement) in ranges.reversed) {
+      updated = updated.replaceRange(start, end, replacement);
+    }
+    final games = await _parse(updated);
+    if (games.length != database.games.length) throw StateError('No se pudo conservar la estructura del PGN.');
+    final backup = await _writeAtomically(File(database.path), updated, expectedSource: source);
+    return (PgnDatabase(name: database.name, path: database.path, games: games), backup);
+  }
+
   /// Copies exact PGN entries without mutating the source.
   Future<PgnDatabase> copyGames(PgnDatabase source, PgnDatabase target, Set<int> indexes) async {
     if (source.path == target.path) throw const FormatException('Elige otra base.');

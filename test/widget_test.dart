@@ -78,10 +78,17 @@ void main() {
     expect(store.opens, 1);
   });
 
-  testWidgets('el perfil se abre desde la navegación principal', (tester) async {
+  testWidgets('el perfil se abre desde ajustes', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
     await tester.pumpWidget(ChadApp(repertoireLoader: () async => []));
     await advanceUi(tester);
-    await tester.tap(find.byTooltip('Perfil'));
+    expect(find.byTooltip('Perfil'), findsNothing);
+    await tester.tap(find.text('Ajustes'));
+    await advanceUi(tester);
+    await tester.tap(find.text('Perfil y cuentas'));
     await advanceUi(tester);
     expect(find.text('Usuario de Lichess'), findsOneWidget);
     expect(find.text('Usuario de Chess.com'), findsOneWidget);

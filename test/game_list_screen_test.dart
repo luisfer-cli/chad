@@ -2,8 +2,43 @@ import 'package:chad/main.dart';
 import 'package:chad/models/pgn_database.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  testWidgets('navega entre partidas visibles y protege anotaciones sin guardar', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    const source = '[Event "Uno"]\n[White "Ana"]\n[Black "Luis"]\n\n1. e4 *\n\n'
+      '[Event "Dos"]\n[White "Eva"]\n[Black "Pablo"]\n\n1. d4 *';
+    final database = PgnDatabase(name: 'prueba.pgn', path: '/navegacion.pgn', games: PgnGame.parseAll(source));
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: GameListScreen(
+      database: database, onDatabaseChanged: (_) {},
+    ))));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.text('Ana – Luis'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text('1/2'), findsOneWidget);
+    await tester.tap(find.byTooltip('Partida siguiente'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text('Eva – Pablo'), findsOneWidget);
+    expect(find.text('2/2'), findsOneWidget);
+    await tester.ensureVisible(find.byType(TextField).last);
+    await tester.enterText(find.byType(TextField).last, 'Nota sin guardar');
+    await tester.tap(find.byTooltip('Partida anterior'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text('Anotación sin guardar'), findsOneWidget);
+    await tester.tap(find.text('Cancelar'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text('2/2'), findsOneWidget);
+  });
+
   testWidgets('permite seleccionar ocurrencias de partidas sin confundir duplicados', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(390, 844);

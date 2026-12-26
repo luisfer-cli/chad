@@ -8,6 +8,7 @@ import '../../models/board_import.dart';
 import '../../services/database_store.dart';
 import '../../services/profile_games_client.dart';
 import '../analysis/game_review_screen.dart';
+import '../analysis/opening_explorer_screen.dart';
 import 'game_editor.dart';
 
 enum _ImportSource { clipboard, lichess, chessCom }
@@ -199,6 +200,10 @@ class _FreeBoardScreenState extends State<FreeBoardScreen> {
           IconButton(tooltip: _saving ? 'Guardando…' : 'Guardar partida',
             onPressed: (_moves.isEmpty && _importedPgn == null) || _saving || _importing ? null : _saveGame,
             icon: const Icon(Icons.save_outlined)),
+          IconButton(tooltip: 'Explorador de aperturas',
+            onPressed: () => Navigator.of(context).push(MaterialPageRoute(
+              builder: (_) => OpeningExplorerScreen(initialPosition: _position))),
+            icon: const Icon(Icons.account_tree_outlined)),
           if (widget.onSearchPosition != null) IconButton(
             tooltip: 'Buscar posición en biblioteca',
             onPressed: () => widget.onSearchPosition!(_position.fen),

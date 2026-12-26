@@ -131,6 +131,63 @@ class _ProfileScreenState extends State<ProfileScreen> {
     if (mounted) setState(() => _busy = false);
   }
 
+  Future<void> _sync() async {
+    if (_busy || !(_form.currentState?.validate() ?? false)) return;
+    final accounts = <(String, String)>[
+      if (_lichess.text.trim().isNotEmpty) ('Lichess', _lichess.text.trim()),
+      if (_chessCom.text.trim().isNotEmpty) ('Chess.com', _chessCom.text.trim()),
+    ];
+    if (accounts.isEmpty) {
+      setState(() => _error = 'Configura al menos un usuario para sincronizar.');
+      return;
+    }
+    final account = await showDialog<(String, String)>(context: context, builder: (context) => SimpleDialog(
+      title: const Text('Sincronizar cuenta'),
+      children: [for (final item in accounts) SimpleDialogOption(
+        onPressed: () => Navigator.pop(context, item), child: Text('${item.$1}: ${item.$2}'))],
+    ));
+    if (!mounted || account == null) return;
+    setState(() { _busy = true; _error = null; });
+    try {
+      final choices = await _store.recentSummaries();
+      if (!mounted) return;
+      if (choices.isEmpty) {
+        setState(() => _error = 'Primero descarga o abre una base del servicio.');
+        return;
+      }
+      final choice = await showDialog<RecentDatabase>(context: context, builder: (context) => SimpleDialog(
+        title: const Text('Selecciona la base de esta cuenta'),
+        children: [for (final item in choices) SimpleDialogOption(
+          onPressed: () => Navigator.pop(context, item), child: Text(item.name))],
+      ));
+      if (!mounted || choice == null) return;
+      setState(() => _messages[account.$1] = 'Descargando partidas para comparar…');
+      final database = await _store.openRecent(choice);
+      final source = account.$1 == 'Lichess' ? await _client.lichess(account.$2) :
+        await _client.chessCom(account.$2, onProgress: (done, total) {
+          if (mounted) setState(() => _messages[account.$1] = 'Descargando archivos mensuales: $done / $total');
+        });
+      if (source.trim().isEmpty) {
+        if (mounted) setState(() => _messages[account.$1] = 'No se encontraron partidas públicas.');
+        return;
+      }
+      final (updated, count) = await _store.syncProfileGames(database, source,
+        provider: account.$1 == 'Lichess' ? 'lichess' : 'chesscom');
+      if (!mounted) return;
+      setState(() {
+        _downloaded.removeWhere((item) => item.path == updated.path);
+        _downloaded.add(updated);
+        _messages[account.$1] = '$count partidas nuevas añadidas a ${updated.name}.';
+      });
+    } on FormatException {
+      if (mounted) setState(() => _error = 'No se sincronizó: la base o la descarga contiene partidas sin identificador reconocible del servicio.');
+    } catch (_) {
+      if (mounted) setState(() => _error = 'No se pudo sincronizar. Comprueba la conexión y que la base no haya cambiado.');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('Perfil')),
@@ -153,10 +210,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
             OutlinedButton(onPressed: _busy ? null : _save, child: const Text('Guardar perfil')),
             FilledButton.icon(onPressed: _busy ? null : _download,
               icon: const Icon(Icons.download_outlined), label: const Text('Descargar partidas')),
+            OutlinedButton.icon(onPressed: _busy ? null : _sync,
+              icon: const Icon(Icons.sync), label: const Text('Sincronizar base existente')),
           ]),
         ])),
       const SizedBox(height: 12),
-      const Text('Cada descarga crea una base independiente por servicio y no modifica las bases existentes.'),
+      const Text('Descargar crea una base nueva. Sincronizar añade partidas nuevas a la base elegida sin modificar sus partidas existentes; compara identificadores del servicio y descarga el historial completo.'),
       if (_busy) const Padding(padding: EdgeInsets.symmetric(vertical: 8), child: LinearProgressIndicator()),
       if (_error != null) Semantics(liveRegion: true, child: Text(_error!)),
       for (final entry in _messages.entries) Semantics(liveRegion: true,

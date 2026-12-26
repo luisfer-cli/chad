@@ -16,10 +16,15 @@ import 'practice_screen.dart';
 import 'full_game_analysis_screen.dart';
 
 class GameReviewScreen extends StatefulWidget {
-  const GameReviewScreen({required this.game, this.initialFen, this.onPositionChanged, super.key});
+  const GameReviewScreen({required this.game, this.initialFen, this.onPositionChanged,
+    this.onPreviousGame, this.onNextGame, this.gameNumber, this.gameCount, super.key});
   final PgnGame game;
   final String? initialFen;
   final ValueChanged<String>? onPositionChanged;
+  final VoidCallback? onPreviousGame;
+  final VoidCallback? onNextGame;
+  final int? gameNumber;
+  final int? gameCount;
 
   @override
   State<GameReviewScreen> createState() => _GameReviewScreenState();
@@ -28,6 +33,8 @@ class GameReviewScreen extends StatefulWidget {
 class _GameReviewScreenState extends State<GameReviewScreen> {
   final _noteController = TextEditingController();
   chess.Position? _position;
+  String _savedNote = '';
+  bool _noteLoaded = false;
   String get _noteKey => 'game_note_${widget.game.event}_${widget.game.white}_${widget.game.black}';
 
   @override
@@ -40,7 +47,14 @@ class _GameReviewScreenState extends State<GameReviewScreen> {
       _position = null;
     }
     SharedPreferences.getInstance().then((prefs) {
-      if (mounted) _noteController.text = prefs.getString(_noteKey) ?? '';
+      if (mounted) {
+        final note = prefs.getString(_noteKey) ?? '';
+        setState(() {
+          _savedNote = note;
+          if (_noteController.text.isEmpty) _noteController.text = note;
+          _noteLoaded = true;
+        });
+      }
     });
   }
 
@@ -59,14 +73,41 @@ class _GameReviewScreenState extends State<GameReviewScreen> {
 
   Future<void> _saveNote() async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_noteKey, _noteController.text);
+    final note = _noteController.text;
+    await prefs.setString(_noteKey, note);
+    if (mounted) setState(() => _savedNote = note);
     if (mounted) ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(content: Text('Anotación guardada localmente.')));
   }
 
+  Future<void> _navigateGame(VoidCallback action) async {
+    if (_noteController.text != _savedNote) {
+      final discard = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
+        title: const Text('Anotación sin guardar'),
+        content: const Text('¿Descartar los cambios de la anotación y cambiar de partida?'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancelar')),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Descartar')),
+        ],
+      ));
+      if (discard != true || !mounted) return;
+    }
+    action();
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Revisar partida')),
+    appBar: AppBar(title: const Text('Revisar partida'), actions: [
+      if (widget.gameCount != null) ...[
+        IconButton(tooltip: 'Partida anterior',
+          onPressed: !_noteLoaded || widget.onPreviousGame == null ? null : () => _navigateGame(widget.onPreviousGame!),
+          icon: const Icon(Icons.skip_previous)),
+        Center(child: Text('${widget.gameNumber}/${widget.gameCount}')),
+        IconButton(tooltip: 'Partida siguiente',
+          onPressed: !_noteLoaded || widget.onNextGame == null ? null : () => _navigateGame(widget.onNextGame!),
+          icon: const Icon(Icons.skip_next)),
+      ],
+    ]),
     body: ListView(padding: const EdgeInsets.all(16), children: [
       Text('${widget.game.white} – ${widget.game.black}', style: Theme.of(context).textTheme.titleLarge),
       Text('${widget.game.event} · ${widget.game.result}'),
