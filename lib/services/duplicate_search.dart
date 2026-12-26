@@ -31,11 +31,12 @@ List<int> findGameDuplicateCandidates(List<String> games) {
       var node = game.moves;
       final moves = <String>[];
       while (node.children.isNotEmpty) {
-        node = node.children.first;
-        final move = position.parseSan(node.data.san);
+        final child = node.children.first;
+        final move = position.parseSan(child.data.san);
         if (move == null || !position.isLegal(move)) throw const FormatException();
         position = position.play(move);
         moves.add(position.fen.split(' ').take(4).join(' '));
+        node = child;
       }
       if (moves.isEmpty) continue;
       final key = jsonEncode([white, black, date, start, moves]);

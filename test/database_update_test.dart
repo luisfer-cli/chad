@@ -48,7 +48,7 @@ void main() {
     expect(backup, isNotNull);
     expect(await backup!.readAsString(), source);
     await expectLater(store.normalizeNames(db, players: true, from: 'A. Perez', to: 'Otro'), throwsStateError);
-    final restored = await store.restoreBackup(updated, backup!);
+    final restored = await store.restoreBackup(updated, backup);
     expect(restored.games.first.white, 'A. Perez');
   });
 
