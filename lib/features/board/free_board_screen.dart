@@ -122,14 +122,15 @@ class _FreeBoardScreenState extends State<FreeBoardScreen> {
     setState(() => _saving = true);
     try {
       final store = DatabaseStore();
-      final recent = await store.recent();
+      final recent = await store.recentSummaries();
       if (!mounted) return;
       final choice = await showDialog<String>(context: context, builder: (context) => SimpleDialog(
         title: const Text('Guardar en una base'),
         children: [
           for (final database in recent) SimpleDialogOption(
             onPressed: () => Navigator.pop(context, database.path),
-            child: Text('${database.name} · ${database.games.length} partidas')),
+            child: Text(database.gameCount == null ? database.name :
+              '${database.name} · ${database.gameCount} partidas')),
           SimpleDialogOption(onPressed: () => Navigator.pop(context, ''),
             child: const Text('Crear una base nueva')),
         ],
@@ -148,7 +149,8 @@ class _FreeBoardScreenState extends State<FreeBoardScreen> {
         if (!mounted || name == null || name.trim().isEmpty) return;
         database = await store.createDatabase(name.trim());
       } else {
-        database = recent.firstWhere((item) => item.path == choice);
+        database = await store.openRecent(recent.firstWhere((item) => item.path == choice));
+        if (!mounted) return;
       }
       final today = DateTime.now().toIso8601String().substring(0, 10).replaceAll('-', '.');
       final savedMoves = _moves;

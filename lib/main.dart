@@ -1,5 +1,6 @@
 // ignore: deprecated_member_use
 import 'dart:async';
+import 'dart:collection';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart' show compute;
@@ -34,9 +35,10 @@ Future<void> main() async {
 }
 
 class ChadApp extends StatefulWidget {
-  const ChadApp({this.repertoireLoader, this.settings, super.key});
+  const ChadApp({this.repertoireLoader, this.settings, this.databaseStore, super.key});
   final Future<List<RepertoireItem>> Function()? repertoireLoader;
   final AppSettings? settings;
+  final DatabaseStore? databaseStore;
 
   @override
   State<ChadApp> createState() => _ChadAppState();
@@ -62,23 +64,25 @@ class _ChadAppState extends State<ChadApp> {
     child: AnimatedBuilder(animation: _settings, builder: (context, _) => MaterialApp(
       title: 'CHAD', debugShowCheckedModeBanner: false,
       theme: AppTheme.light(_settings.accent), darkTheme: AppTheme.dark(_settings.accent), themeMode: _settings.themeMode,
-      home: ChadHomePage(repertoireLoader: widget.repertoireLoader),
+      home: ChadHomePage(repertoireLoader: widget.repertoireLoader, databaseStore: widget.databaseStore),
     )),
   );
 }
 
 class ChadHomePage extends StatefulWidget {
-  const ChadHomePage({this.repertoireLoader, super.key});
+  const ChadHomePage({this.repertoireLoader, this.databaseStore, super.key});
   final Future<List<RepertoireItem>> Function()? repertoireLoader;
+  final DatabaseStore? databaseStore;
 
   @override
   State<ChadHomePage> createState() => _ChadHomePageState();
 }
 
 class _ChadHomePageState extends State<ChadHomePage> {
-  final _store = DatabaseStore();
+  late final _store = widget.databaseStore ?? DatabaseStore();
   final _tabs = <PgnDatabase>[];
-  List<PgnDatabase> _recent = const [];
+  List<RecentDatabase> _recent = const [];
+  String? _openingRecent;
   int _selectedTab = 0;
   int _section = 0;
   int _repertoireRefresh = 0;
@@ -94,10 +98,31 @@ class _ChadHomePageState extends State<ChadHomePage> {
 
   Future<void> _refreshRecent() async {
     try {
-      final recent = await _store.recent();
+      final recent = await _store.recentSummaries();
       if (mounted) setState(() { _recent = recent; _loading = false; });
     } catch (error) {
       if (mounted) setState(() { _error = '$error'; _loading = false; });
+    }
+  }
+
+  Future<void> _openRecent(RecentDatabase database) async {
+    if (_openingRecent != null) return;
+    final existing = _tabs.indexWhere((tab) => tab.path == database.path);
+    if (existing >= 0) { _open(_tabs[existing]); return; }
+    setState(() => _openingRecent = database.path);
+    try {
+      final loaded = await _store.openRecent(database);
+      if (mounted) {
+        setState(() => _recent = [for (final item in _recent)
+          if (item.path == loaded.path) RecentDatabase(name: item.name, path: item.path,
+            gameCount: loaded.games.length) else item]);
+        _open(loaded);
+      }
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('No se pudo abrir la base. Comprueba que el archivo siga disponible.')));
+    } finally {
+      if (mounted) setState(() => _openingRecent = null);
     }
   }
 
@@ -273,9 +298,10 @@ class _ChadHomePageState extends State<ChadHomePage> {
                     child: ListTile(
                       leading: const Icon(Icons.storage),
                       title: Text(database.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-                      subtitle: Text('${database.games.length} partidas'),
+                      subtitle: Text(_openingRecent == database.path ? 'Abriendo base…' :
+                        database.gameCount == null ? 'Abrir base' : '${database.gameCount} partidas'),
                       trailing: const Icon(Icons.chevron_right),
-                      onTap: () => _open(database),
+                      onTap: _openingRecent == null ? () => _openRecent(database) : null,
                     ),
                   )),
           ],
@@ -368,11 +394,17 @@ class _ChadHomePageState extends State<ChadHomePage> {
 
   void _updateOpenDatabase(PgnDatabase updated) {
     final index = _tabs.indexWhere((item) => item.path == updated.path);
-    if (index >= 0) setState(() => _tabs[index] = updated);
+    if (index >= 0) {
+      setState(() {
+        _tabs[index] = updated;
+        _recent = [for (final item in _recent)
+          if (item.path == updated.path) RecentDatabase(name: item.name, path: item.path,
+            gameCount: updated.games.length) else item];
+      });
+    }
   }
 
   Widget _databaseWorkspace() {
-    final database = _tabs[_selectedTab];
     return Column(
       children: [
         if (_tabs.length > 1)
@@ -398,26 +430,44 @@ class _ChadHomePageState extends State<ChadHomePage> {
               ),
             ),
           ),
-        Expanded(child: GameListScreen(
-          key: ValueKey(database.path),
-          database: database,
-          positionFilter: _positionFilter,
-          onClearPosition: () => setState(() => _positionFilter = null),
-          onPositionChanged: (fen) => setState(() => _positionFilter = fen),
-          onDatabaseChanged: _updateOpenDatabase,
-          onOtherDatabaseChanged: _updateOpenDatabase,
-          onDatabaseAction: (action) => _databaseAction(action, database),
-        )),
+        Expanded(child: IndexedStack(index: _selectedTab, children: [
+          for (final database in _tabs)
+            GameListScreen(
+              key: ValueKey(database.path),
+              database: database, active: identical(database, _tabs[_selectedTab]),
+              positionFilter: _positionFilter,
+              onClearPosition: () => setState(() => _positionFilter = null),
+              onPositionChanged: (fen) => setState(() => _positionFilter = fen),
+              onDatabaseChanged: _updateOpenDatabase,
+              onOtherDatabaseChanged: _updateOpenDatabase,
+              onDatabaseAction: (action) => _databaseAction(action, database),
+            ),
+        ])),
       ],
     );
   }
 }
 
+/// A lazy view of original game indexes; does not duplicate the entire list.
+class _IndexedGames extends ListBase<(int, PgnGame)> {
+  _IndexedGames(this._games);
+  final List<PgnGame> _games;
+  @override
+  int get length => _games.length;
+  @override
+  set length(int value) => throw UnsupportedError('Lista de solo lectura');
+  @override
+  (int, PgnGame) operator [](int index) => (index, _games[index]);
+  @override
+  void operator []=(int index, (int, PgnGame) value) => throw UnsupportedError('Lista de solo lectura');
+}
+
 class GameListScreen extends StatefulWidget {
   const GameListScreen({required this.database, required this.onDatabaseChanged,
-    this.onOtherDatabaseChanged, this.onDatabaseAction,
+    this.onOtherDatabaseChanged, this.onDatabaseAction, this.active = true,
     this.positionFilter, this.onClearPosition, this.onPositionChanged, super.key});
   final PgnDatabase database;
+  final bool active;
   final ValueChanged<PgnDatabase> onDatabaseChanged;
   final ValueChanged<PgnDatabase>? onOtherDatabaseChanged;
   final ValueChanged<String>? onDatabaseAction;
@@ -455,6 +505,8 @@ class _GameListScreenState extends State<GameListScreen> {
   List<(int, PgnGame)>? _positionFilteredCache;
   List<(int, PgnGame)>? _positionCacheGames;
   Map<String, Object>? _positionCacheData;
+  bool _pendingGameRefresh = false;
+  bool _pendingPositionRefresh = false;
 
   @override
   void initState() {
@@ -476,15 +528,30 @@ class _GameListScreenState extends State<GameListScreen> {
   @override
   void didUpdateWidget(covariant GameListScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.positionFilter != widget.positionFilter || oldWidget.database != widget.database) {
-      if (oldWidget.database != widget.database) {
-        _selected.clear(); _selecting = false; _partialWarning = null;
-        _positionCache.clear();
-        _reviewProgress = null;
-        _loadReviewProgress();
-        _visibleGames = [];
-        _startGameSearch();
-      }
+    final databaseChanged = oldWidget.database != widget.database;
+    final positionChanged = oldWidget.positionFilter != widget.positionFilter;
+    if (databaseChanged) {
+      _gameTask?.cancel();
+      _positionTask?.cancel();
+      _selected.clear(); _selecting = false; _partialWarning = null;
+      _positionCache.clear();
+      _reviewProgress = null;
+      _visibleGames = [];
+      _pendingGameRefresh = true;
+      _pendingPositionRefresh = true;
+    }
+    if (positionChanged) {
+      _pendingPositionRefresh = true;
+      if (!widget.active) _positionTask?.cancel();
+    }
+    if (!widget.active) return;
+    if (_pendingGameRefresh) {
+      _pendingGameRefresh = false;
+      _loadReviewProgress();
+      _startGameSearch();
+    }
+    if (_pendingPositionRefresh) {
+      _pendingPositionRefresh = false;
       _startPositionSearch();
     }
   }
@@ -508,8 +575,7 @@ class _GameListScreenState extends State<GameListScreen> {
     if (mounted && identical(widget.database, database)) await _loadReviewProgress();
   }
 
-  List<(int, PgnGame)> _allGames() => List.generate(widget.database.games.length,
-    (index) => (index, widget.database.games[index]));
+  List<(int, PgnGame)> _allGames() => _IndexedGames(widget.database.games);
 
   void _startGameSearch() {
     _searchDebounce?.cancel();
@@ -523,7 +589,7 @@ class _GameListScreenState extends State<GameListScreen> {
     }
     final database = widget.database;
     late final GameSearchTask task;
-    task = GameSearchTask(games: database.games.map((game) => game.raw).toList(),
+    task = GameSearchTask.fromParsed(games: database.games,
       filter: _filter, query: _query, sort: _sort, descending: _sortDescending, onProgress: (progress) {
         if (mounted && identical(_gameTask, task)) setState(() => _searchProgress = progress);
       });
@@ -638,9 +704,10 @@ class _GameListScreenState extends State<GameListScreen> {
   }
 
   Future<void> _mergeDatabase() async {
-    final List<PgnDatabase> candidates;
+    if (_busy) return;
+    final List<RecentDatabase> candidates;
     try {
-      candidates = (await DatabaseStore().recent())
+      candidates = (await DatabaseStore().recentSummaries())
           .where((database) => database.path != widget.database.path).toList();
     } catch (_) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('No se pudieron cargar las bases.')));
@@ -651,11 +718,11 @@ class _GameListScreenState extends State<GameListScreen> {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('No hay otra base disponible.')));
       return;
     }
-    final source = await showDialog<PgnDatabase>(context: context, builder: (context) => SimpleDialog(
+    final source = await showDialog<RecentDatabase>(context: context, builder: (context) => SimpleDialog(
       title: const Text('Combinar desde'),
       children: candidates.map((database) => SimpleDialogOption(
         onPressed: () => Navigator.pop(context, database),
-        child: Text('${database.name} · ${database.games.length} partidas'),
+        child: Text(database.gameCount == null ? database.name : '${database.name} · ${database.gameCount} partidas'),
       )).toList(),
     ));
     if (source == null || !mounted) return;
@@ -666,13 +733,19 @@ class _GameListScreenState extends State<GameListScreen> {
       ],
     ));
     if (skip == null || !mounted) return;
+    setState(() => _busy = true);
     try {
-      final updated = await DatabaseStore().merge(widget.database, source, skipExactDuplicates: skip);
+      final store = DatabaseStore();
+      final loaded = await store.openRecent(source);
+      if (!mounted) return;
+      final updated = await store.merge(widget.database, loaded, skipExactDuplicates: skip);
       if (!mounted) return;
       widget.onDatabaseChanged(updated);
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Base combinada: ${updated.games.length} partidas.')));
     } catch (_) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('No se pudo combinar. Vuelve a abrir las bases.')));
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
   }
 
@@ -841,18 +914,26 @@ class _GameListScreenState extends State<GameListScreen> {
     PgnDatabase? target;
     if (action == 'copy' || action == 'move') {
       try {
-        final choices = (await DatabaseStore().recent()).where((item) => item.path != database.path).toList();
+        final store = DatabaseStore();
+        final choices = (await store.recentSummaries()).where((item) => item.path != database.path).toList();
         if (!mounted) return;
         if (choices.isEmpty) {
           ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('No hay otra base disponible.')));
           return;
         }
-        target = await showDialog<PgnDatabase>(context: context, builder: (context) => SimpleDialog(
+        final selected = await showDialog<RecentDatabase>(context: context, builder: (context) => SimpleDialog(
           title: Text(action == 'move' ? 'Mover a' : 'Copiar a'),
           children: [for (final item in choices) SimpleDialogOption(
             onPressed: () => Navigator.pop(context, item), child: Text(item.name))],
         ));
-        if (target == null || !mounted) return;
+        if (selected == null || !mounted) return;
+        setState(() => _busy = true);
+        try {
+          target = await store.openRecent(selected);
+        } finally {
+          if (mounted) setState(() => _busy = false);
+        }
+        if (!mounted) return;
       } catch (_) {
         if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('No se pudieron cargar las bases.')));
         return;

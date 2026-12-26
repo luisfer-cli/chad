@@ -12,6 +12,12 @@ class GameSearchTask {
     required String sort, this.descending = false, this.onProgress}) {
     _start(games, filter.toJson(), query, sort);
   }
+
+  /// Reuses metadata already parsed when a database was opened.
+  GameSearchTask.fromParsed({required List<PgnGame> games, required GameFilter filter,
+    required String query, required String sort, this.descending = false, this.onProgress}) {
+    _start(games, filter.toJson(), query, sort);
+  }
   final void Function(double)? onProgress;
   final bool descending;
   final _completer = Completer<List<int>>();
@@ -20,7 +26,7 @@ class GameSearchTask {
   bool _cancelled = false;
   Future<List<int>> get result => _completer.future;
 
-  Future<void> _start(List<String> games, Map<String, Object?> filter, String query, String sort) async {
+  Future<void> _start(List<Object> games, Map<String, Object?> filter, String query, String sort) async {
     _port.listen((message) {
       if (_cancelled || _completer.isCompleted) return;
       final event = message as Map;
@@ -56,22 +62,23 @@ class GameSearchTask {
 void _gameSearchWorker(List<Object> input) {
   final port = input[0] as SendPort;
   try {
-    final rawGames = (input[1] as List).cast<String>();
+    final games = (input[1] as List).cast<Object>();
     final filter = GameFilter.fromJson(Map<String, dynamic>.from(input[2] as Map));
     final query = (input[3] as String).trim().toLowerCase();
     final sort = input[4] as String;
     final descending = input[5] as bool;
     final matches = <(int, PgnGame)>[];
-    for (var i = 0; i < rawGames.length; i++) {
-      final parsed = PgnGame.parseAll(rawGames[i]);
+    for (var i = 0; i < games.length; i++) {
+      final source = games[i];
+      final parsed = source is PgnGame ? <PgnGame>[source] : PgnGame.parseAll(source as String);
       if (parsed.isNotEmpty) {
         final game = parsed.first;
         if (filter.matches(game) && (query.isEmpty || game.tags.values.any((value) => value.toLowerCase().contains(query)))) {
           matches.add((i, game));
         }
       }
-      if ((i + 1) % 256 == 0 || i + 1 == rawGames.length) {
-        port.send({'progress': (i + 1) / rawGames.length});
+      if ((i + 1) % 256 == 0 || i + 1 == games.length) {
+        port.send({'progress': (i + 1) / games.length});
       }
     }
     if (sort != 'original' || descending) {

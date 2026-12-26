@@ -1,4 +1,5 @@
 import 'package:chad/models/game_filter.dart';
+import 'package:chad/models/pgn_database.dart';
 import 'package:chad/services/game_search_task.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -12,6 +13,15 @@ void main() {
     final task = GameSearchTask(games: games, filter: const GameFilter(white: 'Ana'), query: '', sort: 'event');
     expect(await task.result, [1, 0]);
   });
+  test('la búsqueda reutiliza las partidas interpretadas sin cambiar resultados', () async {
+    final parsed = games.map((raw) => PgnGame.parseAll(raw).single).toList();
+    final fromText = GameSearchTask(games: games, filter: const GameFilter(white: 'Ana'),
+      query: '', sort: 'event');
+    final fromParsed = GameSearchTask.fromParsed(games: parsed, filter: const GameFilter(white: 'Ana'),
+      query: '', sort: 'event');
+    expect(await fromParsed.result, await fromText.result);
+  });
+
   test('permite cancelar la búsqueda', () async {
     final task = GameSearchTask(games: List.filled(500, games.first), filter: const GameFilter(), query: 'Ana', sort: 'original');
     final cancelled = expectLater(task.result, throwsA(isA<GameSearchCancelled>()));

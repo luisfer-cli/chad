@@ -13,6 +13,40 @@ class _FailingRemoveStore extends DatabaseStore {
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
+  test('las bases recientes no leen PGN hasta abrir la base seleccionada', () async {
+    final directory = await Directory.systemTemp.createTemp('chad_recent_');
+    addTearDown(() => directory.delete(recursive: true));
+    final invalid = File('${directory.path}/invalida.pgn');
+    final valid = File('${directory.path}/valida.pgn');
+    await invalid.writeAsBytes([0xff]);
+    await valid.writeAsString('[Event "Una"]\n\n1. e4 *');
+    SharedPreferences.setMockInitialValues({'recent_pgn_paths_v1': [invalid.path, valid.path]});
+    final store = DatabaseStore();
+    final recent = await store.recentSummaries();
+    expect(recent.map((entry) => entry.path), [invalid.path, valid.path]);
+    expect(recent.last.gameCount, isNull);
+    final opened = await store.openRecent(recent.last);
+    expect(opened.games, hasLength(1));
+    expect((await store.recentSummaries()).last.gameCount, 1);
+    await expectLater(store.openRecent(recent.first), throwsFormatException);
+  });
+
+  test('invalida el recuento derivado si el PGN cambia fuera de la aplicación', () async {
+    final directory = await Directory.systemTemp.createTemp('chad_count_');
+    addTearDown(() => directory.delete(recursive: true));
+    final file = File('${directory.path}/base.pgn');
+    await file.writeAsString('[Event "A"]\n\n1. e4 *');
+    SharedPreferences.setMockInitialValues({'recent_pgn_paths_v1': [file.path]});
+    final store = DatabaseStore();
+    await store.openRecent((await store.recentSummaries()).single);
+    expect((await store.recentSummaries()).single.gameCount, 1);
+    await file.writeAsString('[Event "A"]\n\n1. e4 *\n\n[Event "B"]\n\n1. d4 *');
+    expect((await store.recentSummaries()).single.gameCount, isNull);
+    final reopened = await store.openRecent((await store.recentSummaries()).single);
+    expect(reopened.games, hasLength(2));
+    expect((await store.recentSummaries()).single.gameCount, 2);
+  });
+
   test('importa descargas en bases nuevas sin sobrescribir archivos existentes', () async {
     final directory = await Directory.systemTemp.createTemp('chad_profile_');
     addTearDown(() => directory.delete(recursive: true));

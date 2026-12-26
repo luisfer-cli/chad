@@ -5,7 +5,25 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:chad/main.dart';
 import 'package:chad/features/board/chess_board.dart';
+import 'package:chad/models/pgn_database.dart';
+import 'package:chad/services/database_store.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+class _NavigationStore extends DatabaseStore {
+  final first = PgnDatabase(name: 'uno.pgn', path: '/uno.pgn', games: PgnGame.parseAll(
+    '[Event "Uno"]\n[White "Ana"]\n\n1. e4 *'));
+  final second = PgnDatabase(name: 'dos.pgn', path: '/dos.pgn', games: PgnGame.parseAll(
+    '[Event "Dos"]\n[White "Beto"]\n\n1. d4 *'));
+  int opens = 0;
+  @override
+  Future<List<RecentDatabase>> recentSummaries() async => [
+    const RecentDatabase(name: 'uno.pgn', path: '/uno.pgn'),
+  ];
+  @override
+  Future<PgnDatabase> openRecent(RecentDatabase database) async { opens++; return first; }
+  @override
+  Future<PgnDatabase?> importPgn() async => second;
+}
 
 void main() {
   Future<void> advanceUi(WidgetTester tester) async {
@@ -37,6 +55,27 @@ void main() {
       final paragraph = tester.renderObject<RenderParagraph>(richText.first);
       expect(paragraph.size.height, lessThanOrEqualTo(paragraph.preferredLineHeight * 1.1), reason: label);
     }
+  });
+
+  testWidgets('al cambiar de base se conserva el filtro de cada pestaña', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(800, 1200);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final store = _NavigationStore();
+    await tester.pumpWidget(ChadApp(repertoireLoader: () async => [], databaseStore: store));
+    await advanceUi(tester);
+    await tester.tap(find.text('uno.pgn'));
+    await advanceUi(tester);
+    await tester.enterText(find.byType(TextField).first, 'Ana');
+    await tester.pump();
+    await tester.tap(find.byTooltip('Importar PGN'));
+    await advanceUi(tester);
+    expect(find.widgetWithText(InputChip, 'dos.pgn'), findsOneWidget);
+    await tester.tap(find.widgetWithText(InputChip, 'uno.pgn'));
+    await advanceUi(tester);
+    expect(find.text('Ana'), findsOneWidget);
+    expect(store.opens, 1);
   });
 
   testWidgets('el perfil se abre desde la navegación principal', (tester) async {

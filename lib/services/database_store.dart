@@ -9,6 +9,14 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/pgn_database.dart';
 
+/// A recent database reference, without reading or parsing the PGN.
+class RecentDatabase {
+  const RecentDatabase({required this.name, required this.path, this.gameCount});
+  final String name;
+  final String path;
+  final int? gameCount;
+}
+
 class DeletedDatabase {
   const DeletedDatabase({required this.originalPath, required this.trashPath});
   final String originalPath;
@@ -27,6 +35,7 @@ class DatabaseStore {
       : _documentsDirectory = documentsDirectory ?? getApplicationDocumentsDirectory;
   final Future<Directory> Function() _documentsDirectory;
   static const _indexKey = 'recent_pgn_paths_v1';
+  static const _recentCountsKey = 'recent_pgn_counts_v1';
 
   Future<List<PgnGame>> _parse(String source) => compute(PgnGame.parseAll, source);
 
@@ -96,6 +105,57 @@ class DatabaseStore {
       cursor = end;
     }
     throw StateError('No se pudo localizar la partida original.');
+  }
+
+  /// Lists recent paths without loading the contents of any database.
+  Future<List<RecentDatabase>> recentSummaries() async {
+    final prefs = await SharedPreferences.getInstance();
+    final paths = prefs.getStringList(_indexKey) ?? const <String>[];
+    final cached = _decodeRecentCounts(prefs.getString(_recentCountsKey));
+    final databases = <RecentDatabase>[];
+    for (final path in paths) {
+      final file = File(path);
+      final stat = await file.stat();
+      if (stat.type != FileSystemEntityType.file) continue;
+      final entry = cached[path];
+      final count = entry is Map && entry['size'] == stat.size &&
+          entry['modified'] == stat.modified.millisecondsSinceEpoch && entry['count'] is int &&
+          (entry['count'] as int) >= 0 ? entry['count'] as int : null;
+      databases.add(RecentDatabase(name: file.uri.pathSegments.last, path: path, gameCount: count));
+    }
+    return databases;
+  }
+
+  static Map<String, dynamic> _decodeRecentCounts(String? source) {
+    if (source == null) return {};
+    try {
+      final decoded = jsonDecode(source);
+      return decoded is Map ? Map<String, dynamic>.from(decoded) : {};
+    } catch (_) { return {}; }
+  }
+
+  /// Reads and parses only the database the user chose to open.
+  Future<PgnDatabase> openRecent(RecentDatabase database) async {
+    final file = File(database.path);
+    final before = await file.stat();
+    final source = await file.readAsString();
+    final games = await _parse(source);
+    final after = await file.stat();
+    if (before.type != FileSystemEntityType.file || after.type != FileSystemEntityType.file ||
+        before.size != after.size || before.modified != after.modified) {
+      throw StateError('La base cambió mientras se abría.');
+    }
+    // These metadata are only an optional display cache, never write validation.
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final counts = _decodeRecentCounts(prefs.getString(_recentCountsKey));
+      final paths = (prefs.getStringList(_indexKey) ?? const <String>[]).toSet();
+      counts.removeWhere((key, _) => !paths.contains(key));
+      counts[database.path] = {'size': after.size, 'modified': after.modified.millisecondsSinceEpoch,
+        'count': games.length};
+      await prefs.setString(_recentCountsKey, jsonEncode(counts));
+    } catch (_) { /* The count cache is optional. */ }
+    return PgnDatabase(name: database.name, path: database.path, games: games);
   }
 
   Future<List<PgnDatabase>> recent() async {
