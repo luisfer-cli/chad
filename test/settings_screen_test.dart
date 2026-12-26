@@ -26,7 +26,11 @@ void main() {
     expect(tester.widget<MaterialApp>(find.byType(MaterialApp)).themeMode, ThemeMode.light);
     final variations = find.ancestor(of: find.text('Variantes'),
       matching: find.byType(DropdownButtonFormField<int>));
+    final scrollable = find.ancestor(of: variations, matching: find.byType(Scrollable)).first;
+    await tester.drag(scrollable, const Offset(0, -400));
+    await tester.pumpAndSettle();
     await tester.ensureVisible(variations);
+    await tester.pump();
     await tester.tap(variations);
     await tester.pumpAndSettle();
     await tester.tap(find.text('3').last);

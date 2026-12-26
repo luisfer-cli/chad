@@ -65,6 +65,8 @@ void main() {
     expect(client.calls, ['lichess:Alice', 'chess:Bob']);
     expect(store.names, ['lichess_Alice', 'chesscom_Bob']);
     expect(find.text('lichess_Alice.pgn'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('chesscom_Bob.pgn'), 200,
+      scrollable: find.byType(Scrollable).last);
     expect(find.text('chesscom_Bob.pgn'), findsOneWidget);
   });
 
