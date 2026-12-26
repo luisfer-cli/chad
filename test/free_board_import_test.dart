@@ -35,6 +35,7 @@ void main() {
     await tester.pumpWidget(const MaterialApp(home: Scaffold(body: FreeBoardScreen())));
     await tester.pumpAndSettle();
     await tester.tap(find.bySemanticsLabel('e2, peón blanco'));
+    await tester.pump();
     await tester.tap(find.bySemanticsLabel('e4, vacía, destino legal'));
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Importar al tablero'));
