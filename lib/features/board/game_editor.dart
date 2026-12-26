@@ -549,7 +549,8 @@ class _GameEditorState extends State<GameEditor> {
       final boardWidth = math.min(constraints.maxWidth * 0.55,
         math.max(224.0, math.min(window.height * 0.65, 640.0)));
       final sidebarHeight = math.max(0.0, window.height - padding.vertical - kToolbarHeight - 32);
-      final boardLimit = math.max(0.0, window.height - padding.vertical - kToolbarHeight - 112);
+      // Reserve space for the navigation controls when their central actions wrap.
+      final boardLimit = math.max(0.0, window.height - padding.vertical - kToolbarHeight - 168);
       final topPlayer = _game.headers[_flipped ? 'White' : 'Black'];
       final bottomPlayer = _game.headers[_flipped ? 'Black' : 'White'];
       final board = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
