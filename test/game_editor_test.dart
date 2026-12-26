@@ -31,6 +31,36 @@ void main() {
     expect(find.text('Análisis del motor'), findsOneWidget);
   });
 
+  testWidgets('jugadas compactas y motor debajo conservan navegación accesible', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(800, 1200);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: SingleChildScrollView(
+      child: GameEditor(initialPgn: pgn, readOnly: true, onChanged: (_) {},
+        analysis: const Text('Análisis del motor')),
+    ))));
+    final tree = find.byKey(const ValueKey('move-tree-panel'));
+    expect(find.text('Inicio'), findsNothing);
+    expect(tester.getTopLeft(find.text('Análisis del motor')).dy,
+      greaterThanOrEqualTo(tester.getBottomLeft(tree).dy));
+    await tester.ensureVisible(find.text('1. e4'));
+    await tester.tap(find.text('1. e4'));
+    await tester.pump();
+    final selected = find.byWidgetPredicate((widget) => widget is Semantics &&
+      widget.properties.label == '1. e4' && widget.properties.selected == true);
+    expect(selected, findsOneWidget);
+    expect(find.descendant(of: selected, matching: find.byIcon(Icons.check)), findsNothing);
+    expect(tester.getSize(selected).height, greaterThanOrEqualTo(44));
+    final start = find.byWidgetPredicate((widget) => widget is Semantics &&
+      widget.properties.label == 'Inicio' && widget.properties.button == true);
+    expect(find.descendant(of: start, matching: find.byIcon(Icons.first_page)), findsOneWidget);
+    await tester.tap(start);
+    await tester.pump();
+    expect(find.byWidgetPredicate((widget) => widget is Semantics &&
+      widget.properties.label == 'Inicio' && widget.properties.selected == true), findsOneWidget);
+  });
+
   testWidgets('permite navegar por las variantes de una partida existente', (tester) async {
     chess.Position? selected;
     await tester.pumpWidget(MaterialApp(home: Scaffold(body: SingleChildScrollView(
@@ -349,8 +379,7 @@ void main() {
     await tester.ensureVisible(find.text('1... c5'));
     await tester.tap(find.text('1... c5'));
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.byTooltip('Opciones de la jugada'));
-    await tester.tap(find.byTooltip('Opciones de la jugada'));
+    await tester.tap(find.text('1... c5'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Eliminar variante'));
     await tester.pumpAndSettle();

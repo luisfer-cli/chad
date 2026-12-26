@@ -531,17 +531,13 @@ class _GameEditorState extends State<GameEditor> {
     }
     final suggestedMove = engineMove;
     final details = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      if (!_hideFuture && widget.analysis != null) widget.analysis!,
       const SizedBox(height: 8),
       Card(key: const ValueKey('move-tree-panel'), clipBehavior: Clip.antiAlias,
         child: ConstrainedBox(constraints: BoxConstraints(maxHeight: math.min(MediaQuery.sizeOf(context).height * .35, 320)),
           child: _MoveTreePanel(root: _root, current: _current, revision: _treeRevision,
             moveText: _moveText, onSelect: _go, hideFuture: _hideFuture,
             onActions: widget.readOnly || _invalid ? null : _moveActions))),
-      if (!widget.readOnly && !_invalid && _current.parent != null)
-        Align(alignment: AlignmentDirectional.centerStart, child: IconButton(
-          tooltip: 'Opciones de la jugada', onPressed: () => _moveActions(_current),
-          icon: const Icon(Icons.more_horiz))),
+      if (!_hideFuture && widget.analysis != null) widget.analysis!,
     ]);
     return LayoutBuilder(builder: (context, constraints) {
       final window = MediaQuery.sizeOf(context);
@@ -673,7 +669,7 @@ class _MoveTreePanel extends StatelessWidget {
       path.add(node);
     }
     final items = <Widget>[
-      _TreeMoveButton(label: 'Inicio', fullLabel: 'Inicio',
+      _TreeMoveButton(fullLabel: 'Inicio', icon: Icons.first_page,
         selected: identical(root, current), onTap: () => onSelect(root)),
     ];
 
@@ -687,7 +683,13 @@ class _MoveTreePanel extends StatelessWidget {
         final label = white || first ? full : full.substring(full.indexOf(' ') + 1);
         final move = node;
         items.add(_TreeMoveButton(label: label, fullLabel: full,
-          selected: identical(move, current), onTap: () => onSelect(move),
+          selected: identical(move, current), onTap: () {
+            if (identical(move, current) && onActions != null) {
+              onActions!(move);
+            } else {
+              onSelect(move);
+            }
+          },
           onLongPress: onActions == null ? null : () => onActions!(move)));
         if (!hideFuture && identical(node, node.parent!.children.first)) {
           for (final alternate in node.parent!.children.skip(1)) {
@@ -720,9 +722,11 @@ class _MoveTreePanel extends StatelessWidget {
 }
 
 class _TreeMoveButton extends StatelessWidget {
-  const _TreeMoveButton({required this.label, required this.fullLabel, required this.selected,
+  const _TreeMoveButton({this.label, this.icon, required this.fullLabel, required this.selected,
     required this.onTap, this.onLongPress});
-  final String label, fullLabel;
+  final String? label;
+  final IconData? icon;
+  final String fullLabel;
   final bool selected;
   final VoidCallback onTap;
   final VoidCallback? onLongPress;
@@ -730,16 +734,22 @@ class _TreeMoveButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Semantics(
     button: true, selected: selected, label: fullLabel,
-    hint: onLongPress == null ? null : 'Mantén pulsado para ver opciones',
+    hint: onLongPress == null ? null : selected
+      ? 'Pulsa para ver opciones de la jugada' : 'Mantén pulsado para ver opciones',
     child: Material(
-      color: selected ? Theme.of(context).colorScheme.secondaryContainer : Colors.transparent,
+      color: Colors.transparent,
       child: InkWell(onTap: onTap, onLongPress: onLongPress,
-        child: ConstrainedBox(constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-          child: Padding(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-            child: ExcludeSemantics(child: Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: [
-              Text(label),
-              if (selected) const Icon(Icons.check, size: 18),
-            ]))),
+        child: ConstrainedBox(constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+          child: Center(widthFactor: 1, heightFactor: 1,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: selected ? Theme.of(context).colorScheme.secondaryContainer : Colors.transparent,
+                border: selected ? Border.all(color: Theme.of(context).colorScheme.onSecondaryContainer) : null,
+                borderRadius: BorderRadius.circular(4),
+              ),
+              child: Padding(padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                child: ExcludeSemantics(child: icon == null ? Text(label!) : Icon(icon, size: 20))),
+            )),
         ),
       ),
     ),

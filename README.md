@@ -23,6 +23,7 @@ CHAD está pensado para importar, explorar, buscar, combinar y editar partidas P
 - Las etiquetas se guardan en la cabecera `CHADTags` del PGN; por tanto, también se incluyen al compartir o exportar la partida. Los duplicados se detectan únicamente si el PGN de las partidas es idéntico.
 - Las búsquedas se ejecutan en segundo plano y se pueden cancelar; las búsquedas recientes por posición se conservan en memoria mientras la base está abierta. **Todavía no existe un índice persistente de partidas o posiciones.** Los PGN completos se cargan en memoria, por lo que el rendimiento con bases muy grandes no está garantizado; la importación aún no ofrece progreso ni cancelación.
 - El separador de partidas del lector actual se basa en cabeceras `Event`; algunos PGN sin esa cabecera o con estructuras inusuales requieren revisión antes de editarlos.
+- En «Problemas» se pueden importar conjuntos PGN independientes para repetirlos con el método del pájaro carpintero. Cada partida debe tener cabecera `Event`, comenzar en la posición del problema (mediante `SetUp`/`FEN` cuando corresponda) y contener una solución legal. El turno de esa posición es el bando que resuelve; se aceptan las variantes legales registradas. Cada conjunto guarda una copia de sus problemas y su progreso, sin modificar el PGN importado. Al completar una ronda se puede iniciar la siguiente, reduciendo el plazo a la mitad hasta llegar a un día. La proyección y los pendientes se muestran dentro de la aplicación; **las notificaciones del sistema todavía no están implementadas**.
 
 ## Compilación
 

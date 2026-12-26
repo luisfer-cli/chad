@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart' show compute;
 
 import 'features/analysis/game_review_screen.dart';
 import 'features/analysis/repertoire_screen.dart';
+import 'features/analysis/woodpecker_screen.dart';
 import 'features/board/free_board_screen.dart';
 import 'features/library/create_game_screen.dart';
 import 'features/library/game_filter_screen.dart';
@@ -153,7 +154,7 @@ class _ChadHomePageState extends State<ChadHomePage> {
     // preserving space for the current module on smaller landscape windows.
     final labelScale = (MediaQuery.textScalerOf(context).scale(14) / 14).clamp(1.0, 3.0);
     final railWidth = wide ? (180.0 * labelScale).clamp(180.0, size.width * .45).toDouble() : 0.0;
-    final railHeight = 360.0 * labelScale;
+    final railHeight = 450.0 * labelScale;
     return Scaffold(
       appBar: AppBar(
         title: Text(_section == 1 ? 'Tablero' : 'CHAD'),
@@ -182,6 +183,7 @@ class _ChadHomePageState extends State<ChadHomePage> {
               selectedIcon: Icon(Icons.library_books), label: Text('Biblioteca')),
             NavigationRailDestination(icon: Icon(Icons.grid_4x4), label: Text('Tablero')),
             NavigationRailDestination(icon: Icon(Icons.school_outlined), label: Text('Repertorio')),
+            NavigationRailDestination(icon: Icon(Icons.psychology_outlined), label: Text('Problemas')),
             NavigationRailDestination(icon: Icon(Icons.settings_outlined), label: Text('Ajustes')),
           ],
         )))) : null),
@@ -196,6 +198,7 @@ class _ChadHomePageState extends State<ChadHomePage> {
           _refreshRecent();
         }),
         RepertoireScreen(refreshToken: _repertoireRefresh, loadItems: widget.repertoireLoader),
+        const WoodpeckerScreen(),
         const SettingsScreen(),
       ])),
       ]),
@@ -210,6 +213,7 @@ class _ChadHomePageState extends State<ChadHomePage> {
               selectedIcon: Icon(Icons.library_books), label: 'Biblioteca'),
           NavigationDestination(icon: Icon(Icons.grid_4x4), label: 'Tablero'),
           NavigationDestination(icon: Icon(Icons.school_outlined), label: 'Repertorio'),
+          NavigationDestination(icon: Icon(Icons.psychology_outlined), label: 'Problemas'),
           NavigationDestination(icon: Icon(Icons.settings_outlined), label: 'Ajustes'),
         ],
       ),
