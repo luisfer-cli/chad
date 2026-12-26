@@ -59,9 +59,12 @@ void main() {
         matching: find.byWidgetPredicate((widget) => widget is FilledButton));
       final manage = find.byTooltip('Gestionar base');
       await tester.ensureVisible(add);
+      await tester.pump();
       expect(tester.getSize(add).height, greaterThanOrEqualTo(44));
       await tester.ensureVisible(manage);
+      await tester.pump();
       expect(tester.getSize(manage).width, lessThanOrEqualTo(size.width - 32));
+      expect(tester.getRect(manage).center.dy, inInclusiveRange(0, size.height));
       await tester.tap(manage);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
