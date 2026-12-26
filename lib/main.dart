@@ -1199,7 +1199,7 @@ class _GameListScreenState extends State<GameListScreen> {
                     }) : null,
                     onAction: canSelect && _selected.isNotEmpty ? _bulkAction : null,
                     onCancel: _busy ? null : () => setState(() { _selecting = false; _selected.clear(); })),
-                  if (_busy) const Semantics(label: 'Procesando cambios', child: LinearProgressIndicator()),
+                  if (_busy) Semantics(label: 'Procesando cambios', child: const LinearProgressIndicator()),
                   if (_searching) LibraryNotice(text: 'Buscando… Se muestran los resultados anteriores.',
                     action: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                       LinearProgressIndicator(value: _searchProgress == 0 ? null : _searchProgress),

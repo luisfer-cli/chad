@@ -72,13 +72,13 @@ class LibraryOverview extends StatelessWidget {
                   ),
                   switch ((loadStatus, databases.isEmpty)) {
                     (LibraryLoadStatus.loading, true) =>
-                      const SliverToBoxAdapter(
+                      SliverToBoxAdapter(
                         child: Padding(
-                          padding: EdgeInsets.symmetric(vertical: 16),
+                          padding: const EdgeInsets.symmetric(vertical: 16),
                           child: Semantics(
                             liveRegion: true,
                             label: 'Cargando bases',
-                            child: LinearProgressIndicator(),
+                            child: const LinearProgressIndicator(),
                           ),
                         ),
                       ),
