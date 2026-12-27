@@ -65,14 +65,17 @@ class PgnOffsetIndex {
   }
 
   /// Returns the number of entries, rebuilding the index if metadata changed.
-  Future<int> ensureIndexed(String source, {void Function(double)? onProgress}) async {
+  Future<int> ensureIndexed(String source, {void Function(double)? onProgress,
+      void Function(int)? onGamesFound}) async {
     final file = File(source);
     final before = await file.stat();
     if (before.type != FileSystemEntityType.file) throw FileSystemException('No se encontró el PGN.', source);
     final db = await _database;
     try {
       final cached = await _checkedSource(source, db);
-      return cached['count'] as int;
+      final count = cached['count'] as int;
+      onGamesFound?.call(count);
+      return count;
     } on StateError {
       // Build a fresh index below.
     }
@@ -141,6 +144,7 @@ class PgnOffsetIndex {
         if (start < chunk.length) partial.add(Uint8List.sublistView(chunk, start));
         offset += chunk.length;
         if (before.size > 0) onProgress?.call(offset / before.size);
+        onGamesFound?.call(count);
       }
       if (partial.isNotEmpty) {
         processLine(decoder.convert(partial.takeBytes()));
@@ -152,6 +156,7 @@ class PgnOffsetIndex {
       final after = await file.stat();
       if (!_same(before, after) || offset != before.size) throw StateError('La base cambió durante la indexación.');
       await txn.update('sources', {'count': count}, where: 'path = ?', whereArgs: [source]);
+      onGamesFound?.call(count);
       return count;
     });
   }

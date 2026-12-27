@@ -178,9 +178,12 @@ class DatabaseStore {
   }
 
   /// The PGN is the migration source, not a file the native editor modifies.
+  /// Game progress reports games found while reading (no total yet), then
+  /// games written to the staged archive out of the known total.
   Future<RecentDatabase> createNativeCopy(RecentDatabase source, {
     bool scratchIndex = false,
     void Function(double)? onProgress,
+    void Function(int count, int? total)? onGameProgress,
     bool Function()? isCancelled,
   }) async {
     void checkCancelled() {
@@ -202,21 +205,23 @@ class DatabaseStore {
       final total = await index.ensureIndexed(source.path, onProgress: (value) {
         checkCancelled();
         onProgress?.call(value.clamp(0.0, 1.0).toDouble() / 2);
-      });
+      }, onGamesFound: onGameProgress == null ? null : (count) => onGameProgress(count, null));
       checkCancelled();
       onProgress?.call(.5);
+      onGameProgress?.call(0, total);
       Stream<(IndexedGameSummary, String)> rows() async* {
         await for (final row in index.rawGames(source.path)) {
           checkCancelled();
           if (row.$1.index >= total) throw StateError('El PGN cambió durante la conversión.');
           yield row;
-          if ((row.$1.index + 1) % 256 == 0) {
-            onProgress?.call(.5 + .49 * (row.$1.index + 1) / total);
-          }
         }
         checkCancelled();
       }
-      final count = await archive.importGames(rows());
+      final count = await archive.importGames(rows(), onGamesWritten: (count) {
+        checkCancelled();
+        onProgress?.call(.5 + .49 * count / total);
+        onGameProgress?.call(count, total);
+      });
       if (count != total) throw StateError('El PGN cambió durante la conversión.');
       // Close SQLite before moving the database out of its staging directory.
       await archive.close();
@@ -238,6 +243,7 @@ class DatabaseStore {
       await staged.rename(targetPath);
       await _remember(targetPath, key: _nativeIndexKey);
       published = true;
+      onProgress?.call(1);
       return RecentDatabase(name: path.basenameWithoutExtension(targetPath), path: targetPath,
         isNative: true, gameCount: count);
     } finally {

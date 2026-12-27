@@ -29,6 +29,8 @@ class _WorkspaceHomeState extends State<WorkspaceHome> {
   String? _pendingFen;
   String? _operation, _message;
   double? _progress;
+  int? _processedGames, _totalGames;
+  final _gameProgressClock = Stopwatch();
   bool _catalogFailed = false, _cancellable = false, _cancelling = false;
   Future<void> Function()? _undo;
 
@@ -68,7 +70,8 @@ class _WorkspaceHomeState extends State<WorkspaceHome> {
   Future<void> _run(String label, Future<void> Function() action, {bool cancellable = false}) async {
     if (_operation != null) return;
     setState(() { _operation = label; _cancellable = cancellable; _cancelling = false;
-      _progress = null; _message = null; _undo = null; });
+      _progress = null; _processedGames = null; _totalGames = null;
+      _gameProgressClock.stop(); _gameProgressClock.reset(); _message = null; _undo = null; });
     try { await action(); }
     on ArchiveOperationCancelled { if (mounted) setState(() => _message = 'Operación cancelada.'); }
     on FormatException { if (mounted) setState(() => _message = 'Comprueba el nombre o que el archivo sea un PGN válido en UTF-8.'); }
@@ -83,21 +86,47 @@ class _WorkspaceHomeState extends State<WorkspaceHome> {
     }
   }
 
+  void _updateGameProgress(int count, int? total) {
+    if (_cancelled || (count == _processedGames && total == _totalGames)) return;
+    if (_processedGames != null && total == _totalGames && count != total &&
+        _gameProgressClock.elapsedMilliseconds < 500) return;
+    _gameProgressClock.reset();
+    _gameProgressClock.start();
+    setState(() { _processedGames = count; _totalGames = total; });
+  }
+
+  String _operationLabel(String fallback) {
+    if (_cancelling) return 'Cancelando…';
+    final count = _processedGames;
+    if (count == null) return fallback;
+    final total = _totalGames;
+    if (total != null) return 'Importando PGN… $count de $total partidas procesadas.';
+    return 'Leyendo PGN… $count ${count == 1 ? 'partida detectada' : 'partidas detectadas'}.';
+  }
+
+  Future<void> _finishImport(RecentDatabase database) async {
+    await _refresh();
+    if (!mounted) return;
+    _activate(database);
+    if (database.gameCount case final count?) {
+      setState(() => _message = '$count ${count == 1 ? 'partida importada' : 'partidas importadas'}.');
+    }
+  }
+
   Future<void> _open(RecentDatabase entry) async {
     if (_operation != null) return;
     if (entry.isNative) { _activate(entry); return; }
-    await _run('Importando partida…', () async {
-      final opened = await _store.openLegacyPgn(entry, onProgress: _updateProgress, isCancelled: () => _cancelled);
-      await _refresh();
-      _activate(opened);
+    await _run('Leyendo PGN…', () async {
+      final opened = await _store.openLegacyPgn(entry, onProgress: _updateProgress,
+        onGameProgress: _updateGameProgress, isCancelled: () => _cancelled);
+      await _finishImport(opened);
     }, cancellable: true);
   }
 
-  Future<void> _import() => _run('Importando partida…', () async {
-    final archive = await _store.pickWorkspacePgn(onProgress: _updateProgress, isCancelled: () => _cancelled);
-    if (archive == null) return;
-    await _refresh();
-    _activate(archive);
+  Future<void> _import() => _run('Preparando importación PGN…', () async {
+    final archive = await _store.pickWorkspacePgn(onProgress: _updateProgress,
+      onGameProgress: _updateGameProgress, isCancelled: () => _cancelled);
+    if (archive != null) await _finishImport(archive);
   }, cancellable: true);
 
   Future<void> _new({RecentDatabase? copyOf}) async {
@@ -230,7 +259,7 @@ class _WorkspaceHomeState extends State<WorkspaceHome> {
             Expanded(key: const ValueKey('workspace-sections'), child: sections),
           ]),
           if (_operation case final operation?) PositionedDirectional(top: 0, start: 0, end: 0,
-            child: _WorkspaceFeedback(label: _cancelling ? 'Cancelando…' : operation, busy: true,
+            child: _WorkspaceFeedback(label: _operationLabel(operation), busy: true,
               progress: _progress, action: !_cancellable ? null : TextButton(
                 onPressed: _cancelling ? null : () => setState(() => _cancelling = true),
                 child: const Text('Cancelar')))),

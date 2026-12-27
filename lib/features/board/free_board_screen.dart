@@ -200,7 +200,7 @@ class _FreeBoardScreenState extends State<FreeBoardScreen> {
               PopupMenuItem(value: _ImportSource.chessCom, child: Text('Última partida de Chess.com')),
             ],
           ),
-          IconButton(tooltip: 'Explorador de aperturas',
+          IconButton(tooltip: 'Referencia de aperturas',
             onPressed: () => Navigator.of(context).push(MaterialPageRoute(
               builder: (_) => OpeningExplorerScreen(initialPosition: _position))),
             icon: const ExcludeSemantics(child: Icon(Icons.account_tree_outlined))),

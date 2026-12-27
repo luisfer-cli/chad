@@ -18,11 +18,12 @@ export 'stockfish_panel.dart' show StockfishPanel;
 class GameReviewScreen extends StatefulWidget {
   const GameReviewScreen({required this.game, this.initialFen, this.onPositionChanged,
     this.onPreviousGame, this.onNextGame, this.gameNumber, this.gameCount,
-    this.noteIdentity, this.onSavePgn, super.key});
+    this.noteIdentity, this.onSavePgn, this.onReference, super.key});
   final PgnGame game;
   final String? initialFen, noteIdentity;
   final Future<void> Function(String raw)? onSavePgn;
   final ValueChanged<String>? onPositionChanged;
+  final ValueChanged<chess.Position>? onReference;
   final VoidCallback? onPreviousGame, onNextGame;
   final int? gameNumber, gameCount;
 
@@ -184,6 +185,9 @@ class _GameReviewScreenState extends State<GameReviewScreen> {
                 analysis: _position == null ? null : analysis, engineMove: engineMove,
                 toolbarActions: [
                   if (_position != null) toggle,
+                  if (widget.onReference case final open?)
+                    if (_position case final position?)
+                      WorkspaceIcon('Referencia de aperturas', Icons.account_tree_outlined, () => open(position)),
                   if (_editable) WorkspaceIcon('Datos de la partida', Icons.badge_outlined, _saving ? null : _editMetadata),
                   WorkspaceIcon('Nota personal', Icons.sticky_note_2_outlined, !_noteReady || _saving ? null : _editNote),
                   WorkspaceIcon('Practicar línea principal', Icons.school_outlined, _practice),

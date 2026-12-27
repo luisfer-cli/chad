@@ -50,6 +50,30 @@ void main() {
     expect(await original.readAsString(), source);
   });
 
+  test('la importación informa partidas detectadas y escritas en lotes', () async {
+    final dir = await Directory.systemTemp.createTemp('chad_import_counts_');
+    addTearDown(() => dir.delete(recursive: true));
+    final store = DatabaseStore(documentsDirectory: () async => dir, sqliteFactory: databaseFactoryFfi);
+    final input = File('${dir.path}/torneo.pgn');
+    await input.writeAsString(List.filled(300, _second).join('\n\n'));
+    final source = RecentDatabase(name: 'torneo.pgn', path: input.path);
+    final detected = <int>[];
+    final written = <int>[];
+    final native = await store.createNativeCopy(source, scratchIndex: true, onGameProgress: (count, total) {
+      if (total == null) { detected.add(count); }
+      else { expect(total, 300); written.add(count); }
+    });
+    expect(detected.last, 300);
+    expect(written, [0, 256, 300]);
+    expect(native.gameCount, 300);
+
+    var cancelled = false;
+    await expectLater(store.createNativeCopy(source, scratchIndex: true, isCancelled: () => cancelled,
+      onGameProgress: (count, total) { if (total != null && count == 256) cancelled = true; }),
+      throwsA(isA<ArchiveOperationCancelled>()));
+    expect((await store.workspaceCatalog()).map((entry) => entry.path), [native.path]);
+  });
+
   test('copia, combina y mueve entre bases conservando identificadores de las partidas restantes', () async {
     final dir = await Directory.systemTemp.createTemp('chad_transfer_');
     addTearDown(() => dir.delete(recursive: true));
@@ -124,6 +148,19 @@ void main() {
     expect(result['continuations'], reference['continuations']);
     expect(result['results'], reference['results']);
     expect((result['continuations'] as Map)['e4'], 1);
+    expect(result['continuationResults'], {
+      'e4': {'1-0': 1, '0-1': 0, '1/2-1/2': 0, '*': 0},
+      'Nf3': {'1-0': 1, '0-1': 0, '1/2-1/2': 0, '*': 0},
+      'd4': {'1-0': 0, '0-1': 1, '1/2-1/2': 0, '*': 0},
+    });
+    expect((await archive.continuationGames(start, 'e4', limit: 1)).single.index, 0);
+    expect(await archive.continuationGames(start, 'e4', after: 0), isEmpty);
+    await archive.setGamesRemoved({0}, removed: true);
+    expect(await archive.continuationGames(start, 'e4'), isEmpty);
+    expect((await archive.explore(start))['continuationResults'], {
+      'd4': {'1-0': 0, '0-1': 1, '1/2-1/2': 0, '*': 0},
+    });
+    await archive.setGamesRemoved({0}, removed: false);
 
     await archive.updateGame(0, expectedRaw: _first, replacement: _replacement);
     final edited = await archive.explore(start);

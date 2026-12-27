@@ -80,7 +80,8 @@ class SqliteGameArchive {
     this._transferTo(destination, ids: ids, move: move, skipDuplicates: skipDuplicates);
 
   /// Only used to populate a newly staged archive prior to publication.
-  Future<int> importGames(Stream<(IndexedGameSummary, String)> rows) async {
+  Future<int> importGames(Stream<(IndexedGameSummary, String)> rows,
+      {void Function(int)? onGamesWritten}) async {
     final db = await _db;
     return db.transaction((txn) async {
       if ((await _info(txn))['game_count'] != 0) throw StateError('La base no está vacía.');
@@ -95,12 +96,16 @@ class SqliteGameArchive {
         pendingBytes += raw.length;
         if (++pending == 256 || pendingBytes >= 1024 * 1024) {
           await batch.commit(noResult: true);
+          onGamesWritten?.call(count);
           batch = txn.batch();
           pending = 0;
           pendingBytes = 0;
         }
       }
-      if (pending > 0) await batch.commit(noResult: true);
+      if (pending > 0) {
+        await batch.commit(noResult: true);
+        onGamesWritten?.call(count);
+      }
       if (count == 0) throw const FormatException('No hay partidas para convertir.');
       await txn.update('info', {'game_count': count, 'next_ordinal': count}, where: 'id = 1');
       return count;
@@ -292,33 +297,68 @@ class SqliteGameArchive {
     });
   }
 
+  /// Lists games supporting a continuation, once per game, in archive order.
+  Future<List<IndexedGameSummary>> continuationGames(String fen, String san,
+      {int after = -1, int limit = 51}) async {
+    if (san.isEmpty || after < -1 || limit < 1 || limit > 500) {
+      throw ArgumentError('Consulta de referencia inválida.');
+    }
+    final db = await _db;
+    return db.transaction((txn) async {
+      if ((await _info(txn))['positions_ready'] != 1) {
+        throw StateError('La base no tiene índice de posiciones.');
+      }
+      final rows = await txn.rawQuery('''SELECT game AS ordinal, white, black, event, games.result
+        FROM occurrences JOIN games ON games.ordinal = occurrences.game AND games.removed = 0
+        WHERE position = ? AND san = ? AND game > ? ORDER BY game LIMIT ?''',
+        [positionKey(fen), san, after, limit]);
+      return [for (final row in rows) IndexedGameSummary(index: row['ordinal'] as int,
+        white: row['white'] as String, black: row['black'] as String,
+        event: row['event'] as String, result: row['result'] as String)];
+    }, exclusive: false);
+  }
+
   Future<Map<String, Object>> explore(String fen) async {
     final db = await _db;
     final key = positionKey(fen);
     return db.transaction((txn) async {
       final info = await _info(txn);
       if (info['positions_ready'] != 1) throw StateError('La base no tiene índice de posiciones.');
-      final continuations = await txn.rawQuery('SELECT san, COUNT(*) AS n FROM occurrences '
-          'JOIN games ON games.ordinal = occurrences.game AND games.removed = 0 '
-          'WHERE position = ? AND san != \'\' GROUP BY san', [key]);
+      final continuations = await txn.rawQuery('''SELECT san, games.position_result AS result, COUNT(*) AS n
+        FROM occurrences JOIN games ON games.ordinal = occurrences.game AND games.removed = 0
+        WHERE position = ? AND san != '' GROUP BY san, games.position_result''', [key]);
+      final moveCounts = <String, int>{};
+      final moveResults = <String, Map<String, int>>{};
+      for (final row in continuations) {
+        final san = row['san'] as String;
+        final n = row['n'] as int;
+        final buckets = moveResults.putIfAbsent(san, _resultBuckets);
+        final result = _resultBucket(row['result']);
+        buckets[result] = buckets[result]! + n;
+        moveCounts[san] = (moveCounts[san] ?? 0) + n;
+      }
       final totals = await txn.rawQuery('''SELECT games.position_result AS result, COUNT(*) AS n
         FROM (SELECT DISTINCT game FROM occurrences WHERE position = ?) match_games
         JOIN games ON games.ordinal = match_games.game AND games.removed = 0 GROUP BY games.position_result''', [key]);
-      final results = <String, int>{'1-0': 0, '0-1': 0, '1/2-1/2': 0, '*': 0};
+      final results = _resultBuckets();
       var count = 0;
       for (final row in totals) {
-        final result = row['result'] as String? ?? '*';
         final n = row['n'] as int;
-        final bucket = results.containsKey(result) ? result : '*';
+        final bucket = _resultBucket(row['result']);
         results[bucket] = results[bucket]! + n;
         count += n;
       }
       final skipped = Sqflite.firstIntValue(await txn.rawQuery(
         'SELECT COUNT(*) FROM games WHERE removed = 0 AND position_error = 1')) ?? 0;
       return {'matchCount': count, 'results': results, 'skipped': skipped,
-        'continuations': {for (final row in continuations) row['san'] as String: row['n'] as int}};
+        'continuations': moveCounts, 'continuationResults': moveResults};
     }, exclusive: false);
   }
+
+  static Map<String, int> _resultBuckets() => {'1-0': 0, '0-1': 0, '1/2-1/2': 0, '*': 0};
+  static String _resultBucket(Object? value) => switch (value) {
+    '1-0' => '1-0', '0-1' => '0-1', '1/2-1/2' => '1/2-1/2', _ => '*',
+  };
 }
 
 typedef _GamePositions = (Set<(String, String)>, bool, String);

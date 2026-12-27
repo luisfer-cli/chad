@@ -7,6 +7,7 @@ import '../../services/database_store.dart';
 import '../../services/pgn_offset_index.dart';
 import '../../services/sqlite_game_archive.dart';
 import '../analysis/game_review_screen.dart';
+import '../analysis/opening_explorer_screen.dart';
 import 'create_game_screen.dart';
 import 'workspace_controls.dart';
 
@@ -120,6 +121,10 @@ class _SqliteArchivePaneState extends State<SqliteArchivePane> {
     var changed = false;
     await Navigator.of(context).push(MaterialPageRoute(builder: (_) => GameReviewScreen(
       game: game, initialFen: _fen, noteIdentity: '${widget.database.path}:$id',
+      onReference: (position) {
+        Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) => OpeningExplorerScreen(
+          initialPosition: position, store: widget.store, initialReference: widget.database)));
+      },
       onSavePgn: (raw) async {
         final replacement = PgnGame.parseAll(raw).single.raw;
         await _archive.updateGame(id, expectedRaw: expected, replacement: replacement);

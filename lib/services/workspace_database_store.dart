@@ -14,7 +14,8 @@ extension NativeLibrary on DatabaseStore {
   }
 
   Future<RecentDatabase> openLegacyPgn(RecentDatabase source, {
-    void Function(double)? onProgress, bool Function()? isCancelled,
+    void Function(double)? onProgress, void Function(int, int?)? onGameProgress,
+    bool Function()? isCancelled,
   }) async {
     if (source.isNative) return source;
     final prefs = await SharedPreferences.getInstance();
@@ -22,13 +23,15 @@ extension NativeLibrary on DatabaseStore {
     for (final existing in await workspaceCatalog()) {
       if (existing.path == converted[source.path]) return existing;
     }
-    final archive = await createNativeCopy(source, onProgress: onProgress, isCancelled: isCancelled);
+    final archive = await createNativeCopy(source, onProgress: onProgress,
+      onGameProgress: onGameProgress, isCancelled: isCancelled);
     converted[source.path] = archive.path;
     await prefs.setString(_convertedKey, jsonEncode(converted));
     return archive;
   }
 
-  Future<RecentDatabase?> pickWorkspacePgn({void Function(double)? onProgress, bool Function()? isCancelled}) async {
+  Future<RecentDatabase?> pickWorkspacePgn({void Function(double)? onProgress,
+      void Function(int, int?)? onGameProgress, bool Function()? isCancelled}) async {
     final picked = await FilePicker.platform.pickFiles(type: FileType.custom,
       allowedExtensions: const ['pgn'], withData: false, withReadStream: true);
     if (picked == null || picked.files.isEmpty || (isCancelled?.call() ?? false)) return null;
@@ -36,7 +39,8 @@ extension NativeLibrary on DatabaseStore {
     final filename = input.path;
     if (filename != null) {
       return createNativeCopy(RecentDatabase(name: input.name, path: filename),
-        scratchIndex: true, onProgress: onProgress, isCancelled: isCancelled);
+        scratchIndex: true, onProgress: onProgress, onGameProgress: onGameProgress,
+        isCancelled: isCancelled);
     }
     final stream = input.readStream;
     if (stream == null) throw const FormatException('No se pudo leer el PGN.');
@@ -51,7 +55,8 @@ extension NativeLibrary on DatabaseStore {
         }
       } finally { await sink.close(); }
       return await createNativeCopy(RecentDatabase(name: input.name, path: file.path),
-        scratchIndex: true, onProgress: onProgress, isCancelled: isCancelled);
+        scratchIndex: true, onProgress: onProgress, onGameProgress: onGameProgress,
+        isCancelled: isCancelled);
     } finally { await temporary.delete(recursive: true); }
   }
 
