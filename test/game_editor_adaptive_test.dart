@@ -34,6 +34,37 @@ void main() {
     expect(find.text('1. e4'), findsOneWidget);
   });
 
+  testWidgets('el análisis lateral se desplaza sin mover las flechas', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(720, 360);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: SingleChildScrollView(
+      child: GameEditor(onChanged: (_) {}, initialPgn: '[Event "Prueba"]\n\n1. e4 e5 *',
+        analysis: const SizedBox(height: 580, child: Align(alignment: Alignment.bottomCenter,
+          child: Text('Última línea del análisis')))),
+    ))));
+    await tester.pump();
+    final next = find.byTooltip('Siguiente');
+    final previous = find.byTooltip('Anterior');
+    final dock = tester.getRect(next);
+    final sidebar = find.byKey(const ValueKey('board-sidebar-scroll'));
+    final analysis = find.text('Última línea del análisis');
+    final oldY = tester.getTopLeft(analysis).dy;
+    // Drag from the actions, away from the independently scrollable move tree.
+    await tester.dragFrom(tester.getCenter(find.byTooltip('Deshacer')), const Offset(0, -120));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(tester.getTopLeft(analysis).dy, lessThan(oldY));
+    expect(tester.getRect(next), dock);
+    expect(sidebar, findsOneWidget);
+    await tester.tap(next);
+    await tester.pump();
+    expect(find.bySemanticsLabel('e4, peón blanco'), findsOneWidget);
+    await tester.tap(previous);
+    await tester.pump();
+    expect(find.bySemanticsLabel('e2, peón blanco'), findsOneWidget);
+  });
+
   for (final (name, size, split, scale) in layouts) {
     testWidgets('distribuye correctamente: $name', (tester) async {
       tester.view.devicePixelRatio = 1;
@@ -54,14 +85,26 @@ void main() {
       final tools = tester.getRect(find.byTooltip('Mover piezas'));
       final editControl = tester.getRect(find.byTooltip('Deshacer'));
       final navigation = tester.getRect(find.byTooltip('Ir al inicio'));
+      final previous = tester.getRect(find.byTooltip('Anterior'));
+      final next = tester.getRect(find.byTooltip('Siguiente'));
+      final end = tester.getRect(find.byTooltip('Ir al final de la línea'));
       expect(board.width, closeTo(board.height, 0.1));
       expect(board.width, lessThanOrEqualTo(size.width));
-      expect(tools.top, greaterThanOrEqualTo(board.bottom));
-      expect(navigation.top, greaterThanOrEqualTo(board.bottom));
+      for (final button in [navigation, previous, next, end]) {
+        expect(button.width, greaterThanOrEqualTo(48));
+        expect(button.height, greaterThanOrEqualTo(48));
+        expect(button.center.dy, closeTo(previous.center.dy, 0.1));
+      }
+      expect(next.left, closeTo(previous.right, 0.1));
       if (split) {
         expect(editControl.left, greaterThanOrEqualTo(board.right));
-        expect(tester.getRect(find.byTooltip('Siguiente')).bottom, lessThanOrEqualTo(size.height));
+        expect(tools.left, greaterThanOrEqualTo(board.right));
+        expect(navigation.left, greaterThanOrEqualTo(board.right));
+        expect(next.bottom, lessThanOrEqualTo(size.height));
+        expect(next.center.dy, greaterThan(size.height * .60));
       } else {
+        expect(tools.top, greaterThanOrEqualTo(board.bottom));
+        expect(navigation.top, greaterThanOrEqualTo(board.bottom));
         expect(editControl.bottom, lessThanOrEqualTo(board.top));
         if (size.width >= 800) {
           expect(board.width, greaterThanOrEqualTo(600));

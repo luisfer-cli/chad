@@ -97,13 +97,12 @@ class _GameReviewScreenState extends State<GameReviewScreen> {
           icon: const Icon(Icons.skip_next)),
       ],
     ]),
-    body: ListView(padding: const EdgeInsets.all(16), children: [
-      Text('${widget.game.white} – ${widget.game.black}', style: Theme.of(context).textTheme.titleLarge),
-      Text('${widget.game.event} · ${widget.game.result}'),
-      const SizedBox(height: 16),
+    body: SafeArea(top: false, child: LayoutBuilder(builder: (context, viewport) => ListView(
+      padding: const EdgeInsets.all(8), children: [
       StockfishPanel(position: _position ?? chess.Chess.initial, available: _position != null, builder: (context, toggle, analysis, engineMove) =>
-        Card(child: Padding(padding: const EdgeInsets.all(16), child: GameEditor(
+        Card(margin: EdgeInsets.zero, child: Padding(padding: const EdgeInsets.all(8), child: GameEditor(
           initialPgn: widget.game.raw, initialFen: widget.initialFen, readOnly: true, onChanged: (_) {},
+          viewportHeight: viewport.hasBoundedHeight ? viewport.maxHeight - 32 : null,
           onPositionChanged: (position) {
             setState(() => _position = position);
             widget.onPositionChanged?.call(position.fen);
@@ -118,12 +117,13 @@ class _GameReviewScreenState extends State<GameReviewScreen> {
               builder: (_) => FullGameAnalysisScreen(game: widget.game))), icon: const Icon(Icons.analytics_outlined)),
           ],
         )))),
-      const SizedBox(height: 16),
+      ListTile(title: Text('${widget.game.white} – ${widget.game.black}'),
+        subtitle: Text('${widget.game.event} · ${widget.game.result}')),
       TextField(controller: _noteController, minLines: 2, maxLines: 4,
         decoration: const InputDecoration(labelText: 'Anotación de esta revisión', border: OutlineInputBorder())),
       Align(alignment: Alignment.centerRight, child: TextButton.icon(onPressed: _saveNote,
         icon: const Icon(Icons.save_outlined), label: const Text('Guardar anotación'))),
-    ]),
+    ]))),
   );
 }
 

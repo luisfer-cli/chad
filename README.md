@@ -16,6 +16,10 @@ CHAD organiza partidas en bases SQLite `.chad`. PGN es el formato de intercambio
 - Crear bases y agregar partidas con cabeceras y notación SAN.
 - Revisar partidas en un árbol integrado con variantes, selección de jugadas y desplazamiento independiente.
 
+## Tablero
+
+En horizontal, el tablero y el panel de análisis se muestran en paralelo. **Anterior** y **Siguiente** están juntos en la barra inferior del panel y no se mueven al desplazar las jugadas o Stockfish. Las herramientas para girar y marcar el tablero tienen su propia fila. Si hay varias continuaciones, **Elegir variante** permite cambiar de rama sin buscarla en el árbol.
+
 ## Biblioteca y limitaciones actuales
 
 - La biblioteca abre varias bases en pestañas y conserva la selección, el jugador y los filtros al cambiar de pestaña. En ventanas amplias, el catálogo queda al lado de las partidas. «Importar PGN» crea directamente una base indexada. Los PGN de la biblioteca anterior se convierten al abrirlos, sin tocar el original.

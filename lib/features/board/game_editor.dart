@@ -2,12 +2,15 @@ import 'dart:math' as math;
 
 import 'package:dartchess/dartchess.dart' as chess;
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 
 import '../../models/board_annotations.dart';
 import '../../services/position_search.dart';
 import '../../theme/board_colors.dart';
 import 'chess_board.dart';
 import 'eco_label.dart';
+
+part 'game_editor_layout.dart';
 
 enum _BoardTool { move, arrow, square }
 
@@ -38,7 +41,7 @@ class GameEditorController {
 class GameEditor extends StatefulWidget {
   const GameEditor({required this.onChanged, this.initialPgn, this.initialFen, this.readOnly = false,
     this.onPositionChanged, this.onPgnChanged, this.controller,
-    this.toolbarActions = const [], this.analysis, this.engineMove, super.key});
+    this.toolbarActions = const [], this.analysis, this.engineMove, this.viewportHeight, super.key});
   final ValueChanged<String> onChanged;
   final ValueChanged<String>? onPgnChanged;
   final GameEditorController? controller;
@@ -49,6 +52,8 @@ class GameEditor extends StatefulWidget {
   final List<Widget> toolbarActions;
   final Widget? analysis;
   final String? engineMove;
+  /// Space reported by a scrollable host, whose children have no height limit.
+  final double? viewportHeight;
 
   @override
   State<GameEditor> createState() => _GameEditorState();
@@ -64,8 +69,7 @@ class _GameEditorState extends State<GameEditor> {
   bool _hideFuture = false;
   _BoardTool _tool = _BoardTool.move;
   chess.CommentShapeColor _color = chess.CommentShapeColor.green;
-  final _arrowLink = LayerLink();
-  final _squareLink = LayerLink();
+  final _paletteLink = LayerLink();
   OverlayEntry? _colorPalette;
   final List<_EditorSnapshot> _history = [];
   int _historyIndex = 0;
@@ -115,28 +119,30 @@ class _GameEditorState extends State<GameEditor> {
   @override
   void dispose() {
     widget.controller?._addLine = null;
+    _dismissPalette();
+    super.dispose();
+  }
+
+  void _dismissPalette() {
     _colorPalette?.remove();
     _colorPalette?.dispose();
-    super.dispose();
+    _colorPalette = null;
   }
 
   void _selectTool(_BoardTool tool) {
     final closePalette = tool == _tool && _colorPalette != null;
-    _colorPalette?.remove();
-    _colorPalette?.dispose();
-    _colorPalette = null;
+    _dismissPalette();
     setState(() { _tool = tool; _selected = null; });
     if (tool == _BoardTool.move || closePalette) return;
-    final link = tool == _BoardTool.arrow ? _arrowLink : _squareLink;
     _colorPalette = OverlayEntry(builder: (context) => Positioned(
       left: 0, top: 0,
       child: CompositedTransformFollower(
-        link: link, showWhenUnlinked: false,
+        link: _paletteLink, showWhenUnlinked: false,
         targetAnchor: Alignment.topCenter, followerAnchor: Alignment.bottomCenter,
         offset: const Offset(0, -4),
         child: _AnnotationPalette(color: _color, onSelect: (color) {
           setState(() => _color = color);
-          _colorPalette?.markNeedsBuild();
+          _dismissPalette();
         }),
       ),
     ));
@@ -417,6 +423,7 @@ class _GameEditorState extends State<GameEditor> {
 
   Future<void> _tap(int index) async {
     if (widget.readOnly || _invalid) return;
+    _dismissPalette();
     if (_tool == _BoardTool.square) {
       final square = chess.Square(index);
       _toggleShape(chess.PgnCommentShape(color: _color, from: square, to: square));
@@ -484,45 +491,17 @@ class _GameEditorState extends State<GameEditor> {
         }
       }
     }
-    final toolbar = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Wrap(alignment: WrapAlignment.center, crossAxisAlignment: WrapCrossAlignment.center, children: [
-        if (!widget.readOnly && !_invalid) ...[
-          IconButton(tooltip: 'Deshacer', onPressed: _historyIndex > 0 ? () => _restoreHistory(_historyIndex - 1) : null,
-            icon: const Icon(Icons.undo)),
-          IconButton(tooltip: 'Rehacer', onPressed: _historyIndex + 1 < _history.length ? () => _restoreHistory(_historyIndex + 1) : null,
-            icon: const Icon(Icons.redo)),
-        ],
-        if (!widget.readOnly && !_invalid) ...[
-          IconButton(tooltip: 'Añadir comentario', onPressed: _addComment,
-            icon: const Icon(Icons.add_comment_outlined)),
-          PopupMenuButton<int>(
-            tooltip: 'Calificar jugada', enabled: _current.parent != null,
-            icon: const Icon(Icons.grade_outlined), onSelected: _setRating,
-            itemBuilder: (_) => const [
-              PopupMenuItem(value: 3, child: Text('!!  Brillante')),
-              PopupMenuItem(value: 1, child: Text('!  Buena')),
-              PopupMenuItem(value: 5, child: Text('!?  Interesante')),
-              PopupMenuItem(value: 6, child: Text('?!  Dudosa')),
-              PopupMenuItem(value: 2, child: Text('?  Error')),
-              PopupMenuItem(value: 4, child: Text('??  Error grave')),
-              PopupMenuItem(value: 0, child: Text('Quitar calificación')),
-            ],
-          ),
-        ],
-        IconButton(tooltip: 'Ver comentarios',
-          onPressed: _comments.any((comment) => comment.replaceAll(RegExp(r'\[%[^\]]+\]'), '').trim().isNotEmpty)
-            ? _showComments : null,
-          icon: const Icon(Icons.comment)),
-        IconButton(
-          tooltip: _hideFuture ? 'Mostrar jugadas siguientes' : 'Ocultar jugadas siguientes',
-          isSelected: _hideFuture,
-          onPressed: () => setState(() => _hideFuture = !_hideFuture),
-          icon: const Icon(Icons.visibility_outlined),
-          selectedIcon: const Icon(Icons.visibility_off),
-        ),
-        ...widget.toolbarActions,
-      ]),
-    ]);
+    final editable = !widget.readOnly && !_invalid;
+    final previous = _current.parent;
+    final next = _hideFuture || _current.children.isEmpty ? null : _current.children.first;
+    final toolbar = _EditorActions(hostActions: widget.toolbarActions, editable: editable,
+      onUndo: _historyIndex > 0 ? () => _restoreHistory(_historyIndex - 1) : null,
+      onRedo: _historyIndex + 1 < _history.length ? () => _restoreHistory(_historyIndex + 1) : null,
+      onComment: _addComment, onRate: previous == null ? null : _setRating,
+      onReadComments: _comments.any((comment) => comment.replaceAll(RegExp(r'\[%[^\]]+\]'), '').trim().isNotEmpty)
+        ? _showComments : null,
+      hideFuture: _hideFuture, onToggleFuture: () => setState(() => _hideFuture = !_hideFuture),
+      variations: _hideFuture ? const [] : _current.children, onVariation: _go);
     chess.NormalMove? engineMove;
     if (!_hideFuture && widget.engineMove != null) {
       try {
@@ -530,106 +509,24 @@ class _GameEditorState extends State<GameEditor> {
         if (_current.position.isLegal(move)) engineMove = move;
       } catch (_) { /* Ignore invalid or stale engine output. */ }
     }
-    final suggestedMove = engineMove;
-    final details = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      const SizedBox(height: 8),
-      Card(key: const ValueKey('move-tree-panel'), clipBehavior: Clip.antiAlias,
-        child: ConstrainedBox(constraints: BoxConstraints(maxHeight: math.min(MediaQuery.sizeOf(context).height * .18, 160)),
-          child: _MoveTreePanel(root: _root, current: _current, revision: _treeRevision,
-            moveText: _moveText, onSelect: _go, hideFuture: _hideFuture,
-            onActions: widget.readOnly || _invalid ? null : _moveActions))),
-      if (!_hideFuture && widget.analysis != null) widget.analysis!,
-    ]);
-    return LayoutBuilder(builder: (context, constraints) {
-      final window = MediaQuery.sizeOf(context);
-      final padding = MediaQuery.paddingOf(context);
-      // A large portrait window is still better served by a full-width board.
-      // Split only when this editor has enough horizontal room relative to height.
-      final wide = constraints.maxWidth >= 480 && constraints.maxWidth > window.height;
-      // Keep room for four 48px navigation targets and the turn indicator.
-      final boardWidth = math.min(constraints.maxWidth * 0.55,
-        math.max(224.0, math.min(window.height * 0.65, 640.0)));
-      final sidebarHeight = math.max(0.0, window.height - padding.vertical - kToolbarHeight - 32);
-      // Reserve space for the navigation controls when their central actions wrap.
-      final boardLimit = math.max(0.0, window.height - padding.vertical - kToolbarHeight - 168);
-      final topPlayer = _game.headers[_flipped ? 'White' : 'Black'];
-      final bottomPlayer = _game.headers[_flipped ? 'Black' : 'White'];
-      final board = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        if (topPlayer != null && topPlayer.trim().isNotEmpty)
-          Text(topPlayer, style: Theme.of(context).textTheme.labelSmall),
-        Semantics(
-          label: suggestedMove == null ? null : 'Stockfish sugiere ${suggestedMove.from.name} a ${suggestedMove.to.name}',
-          child: ChessBoard(position: _current.position, flipped: _flipped, selected: _selected,
-          maxSide: wide ? boardLimit : null,
-          shapes: [
-            ...shapes,
-            if (suggestedMove != null) chess.PgnCommentShape(color: chess.CommentShapeColor.blue,
-              from: suggestedMove.from, to: suggestedMove.to),
-          ], legalTargets: legalTargets,
-          onSquare: widget.readOnly || _invalid ? null : _tap)),
-        if (bottomPlayer != null && bottomPlayer.trim().isNotEmpty)
-          Text(bottomPlayer, style: Theme.of(context).textTheme.labelSmall),
-        EcoLabel(positions: [
-          for (_Node? node = _current; node != null; node = node.parent) node.position,
-        ]),
-        Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
-          IconButton(tooltip: 'Anterior', onPressed: _current.parent == null ? null : () => _go(_current.parent!),
-            icon: const Icon(Icons.chevron_left)),
-          Expanded(child: Wrap(alignment: WrapAlignment.center, crossAxisAlignment: WrapCrossAlignment.center, children: [
-          IconButton(tooltip: 'Ir al inicio', onPressed: _current.parent == null ? null : () => _go(_root),
-            icon: const Icon(Icons.first_page)),
-          Semantics(label: _current.position.turn == chess.Side.white ? 'Juegan blancas' : 'Juegan negras',
-            child: Container(width: 16, height: 16, margin: const EdgeInsets.symmetric(horizontal: 8),
-              decoration: BoxDecoration(shape: BoxShape.circle,
-                color: _current.position.turn == chess.Side.white ? Colors.white : Colors.black,
-                border: Border.all(color: Theme.of(context).colorScheme.outline))),
-          ),
-          IconButton(tooltip: 'Ir al final de la línea', onPressed: _hideFuture || _current.children.isEmpty ? null : _goLast,
-            icon: const Icon(Icons.last_page)),
-            if (!widget.readOnly && !_invalid)
-              for (final option in [
-                (_BoardTool.move, 'Mover piezas', Icons.touch_app_outlined),
-                (_BoardTool.arrow, 'Dibujar flecha', Icons.north_east),
-                (_BoardTool.square, 'Marcar casilla', Icons.crop_square),
-              ])
-                CompositedTransformTarget(
-                  link: option.$1 == _BoardTool.arrow ? _arrowLink :
-                    option.$1 == _BoardTool.square ? _squareLink : LayerLink(),
-                  child: IconButton(
-                    tooltip: option.$2, isSelected: _tool == option.$1,
-                    onPressed: () => _selectTool(option.$1),
-                    icon: Icon(option.$3),
-                    selectedIcon: Icon(option.$3, color: Theme.of(context).colorScheme.primary),
-                  ),
-                ),
-            IconButton(tooltip: 'Girar tablero', onPressed: () => setState(() => _flipped = !_flipped),
-              icon: const Icon(Icons.rotate_90_degrees_ccw)),
-          ])),
-          IconButton(tooltip: 'Siguiente', onPressed: _hideFuture || _current.children.isEmpty ? null : () => _go(_current.children.first),
-            icon: const Icon(Icons.chevron_right)),
-        ]),
-
-      ]);
-      return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        if (_invalid) const Padding(padding: EdgeInsets.only(bottom: 8), child: Text(
-          'No se pudo interpretar toda la partida. El tablero es de solo lectura para proteger el PGN original.')),
-        if (wide)
-          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            SizedBox(width: boardWidth, child: board),
-            const SizedBox(width: 12),
-            Expanded(child: ConstrainedBox(
-              constraints: BoxConstraints(maxHeight: sidebarHeight),
-              child: SingleChildScrollView(child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch, children: [toolbar, details],
-              )),
-            )),
-          ])
-        else Center(child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 720),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [toolbar, board, details]),
-        )),
-      ]);
-    });
+    return _EditorLayout(
+      toolbar: toolbar, invalid: _invalid, viewportHeight: widget.viewportHeight,
+      navigation: _MoveNavigation(onFirst: previous == null ? null : () => _go(_root),
+        onPrevious: previous == null ? null : () => _go(previous),
+        onNext: next == null ? null : () => _go(next), onLast: next == null ? null : _goLast),
+      tools: _BoardTools(editable: editable, selected: _tool, paletteLink: _paletteLink,
+        onTool: _selectTool, onFlip: () => setState(() => _flipped = !_flipped)),
+      topPlayer: _game.headers[_flipped ? 'White' : 'Black'],
+      bottomPlayer: _game.headers[_flipped ? 'Black' : 'White'],
+      status: _PositionStatus(turn: _current.position.turn, move: previous == null ? null : _moveText(_current)),
+      board: _EditorBoard(position: _current.position, flipped: _flipped, selected: _selected,
+        legalTargets: legalTargets, shapes: shapes, suggestedMove: engineMove, onSquare: editable ? _tap : null),
+      details: _EditorDetails(positions: [
+        for (_Node? node = _current; node != null; node = node.parent) node.position,
+      ], moveTree: _MoveTreePanel(root: _root, current: _current, revision: _treeRevision,
+        moveText: _moveText, onSelect: _go, hideFuture: _hideFuture, onActions: editable ? _moveActions : null),
+        analysis: _hideFuture ? null : widget.analysis),
+    );
   }
 }
 

@@ -172,11 +172,13 @@ class _FreeBoardScreenState extends State<FreeBoardScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => ListView(padding: const EdgeInsets.all(8), children: [
+  Widget build(BuildContext context) => LayoutBuilder(builder: (context, viewport) =>
+    ListView(padding: EdgeInsets.zero, children: [
     StockfishPanel(position: _position, builder: (context, toggle, analysis, engineMove) =>
       Card(margin: EdgeInsets.zero, child: Padding(padding: const EdgeInsets.all(8), child: GameEditor(
         key: ValueKey(_editorVersion),
         initialPgn: _initialPgn,
+        viewportHeight: viewport.hasBoundedHeight ? viewport.maxHeight - 16 : null,
         onChanged: (moves) => setState(() { _moves = moves; _dirty = true; }),
         onPgnChanged: (pgn) { if (_initialPgn != null) setState(() => _importedPgn = pgn); },
         onPositionChanged: (position) => setState(() => _position = position),
@@ -184,9 +186,13 @@ class _FreeBoardScreenState extends State<FreeBoardScreen> {
         engineMove: engineMove,
         toolbarActions: [
           toggle,
+          IconButton(tooltip: _saving ? 'Guardando…' : 'Guardar partida',
+            onPressed: (_moves.isEmpty && _importedPgn == null) || _saving || _importing ? null : _saveGame,
+            icon: const ExcludeSemantics(child: Icon(Icons.save_outlined))),
           PopupMenuButton<_ImportSource>(
             tooltip: _importing ? 'Importando…' : 'Importar al tablero',
-            enabled: !_saving && !_importing, icon: const Icon(Icons.file_download_outlined),
+            enabled: !_saving && !_importing,
+            icon: const ExcludeSemantics(child: Icon(Icons.file_open_outlined)),
             onSelected: _import,
             itemBuilder: (_) => const [
               PopupMenuItem(value: _ImportSource.clipboard, child: Text('Portapapeles (PGN o FEN)')),
@@ -194,20 +200,17 @@ class _FreeBoardScreenState extends State<FreeBoardScreen> {
               PopupMenuItem(value: _ImportSource.chessCom, child: Text('Última partida de Chess.com')),
             ],
           ),
-          IconButton(tooltip: 'Nueva posición', onPressed: _saving || _importing ? null : _newBoard,
-            icon: const Icon(Icons.restart_alt)),
-          IconButton(tooltip: _saving ? 'Guardando…' : 'Guardar partida',
-            onPressed: (_moves.isEmpty && _importedPgn == null) || _saving || _importing ? null : _saveGame,
-            icon: const Icon(Icons.save_outlined)),
           IconButton(tooltip: 'Explorador de aperturas',
             onPressed: () => Navigator.of(context).push(MaterialPageRoute(
               builder: (_) => OpeningExplorerScreen(initialPosition: _position))),
-            icon: const Icon(Icons.account_tree_outlined)),
+            icon: const ExcludeSemantics(child: Icon(Icons.account_tree_outlined))),
           if (widget.onSearchPosition != null) IconButton(
             tooltip: 'Buscar posición en biblioteca',
             onPressed: () => widget.onSearchPosition!(_position.fen),
-            icon: const Icon(Icons.search)),
+            icon: const ExcludeSemantics(child: Icon(Icons.search))),
+          IconButton(tooltip: 'Nueva posición', onPressed: _saving || _importing ? null : _newBoard,
+            icon: const ExcludeSemantics(child: Icon(Icons.restart_alt))),
         ],
       )))),
-  ]);
+  ]));
 }

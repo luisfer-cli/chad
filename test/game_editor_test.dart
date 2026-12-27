@@ -61,6 +61,26 @@ void main() {
       widget.properties.label == 'Inicio' && widget.properties.selected == true), findsOneWidget);
   });
 
+  testWidgets('el atajo de variantes abre una rama sin buscarla en la lista', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    chess.Position? position;
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: SingleChildScrollView(
+      child: GameEditor(initialPgn: pgn, readOnly: true, onChanged: (_) {},
+        onPositionChanged: (value) => position = value),
+    ))));
+    await tester.tap(find.byTooltip('Siguiente'));
+    await tester.pump();
+    await tester.tap(find.byTooltip('Elegir variante'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.text('c5'));
+    await tester.pump();
+    expect(position?.board.pieceAt(chess.Square.parse('c5')!), isNotNull);
+  });
+
   testWidgets('permite navegar por las variantes de una partida existente', (tester) async {
     chess.Position? selected;
     await tester.pumpWidget(MaterialApp(home: Scaffold(body: SingleChildScrollView(
