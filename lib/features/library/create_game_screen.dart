@@ -4,8 +4,9 @@ import '../../models/pgn_database.dart';
 import '../board/game_editor.dart';
 
 class CreateGameScreen extends StatefulWidget {
-  const CreateGameScreen({this.game, super.key});
+  const CreateGameScreen({this.game, this.onSave, super.key});
   final PgnGame? game;
+  final Future<void> Function(Map<String, String>)? onSave;
 
   @override
   State<CreateGameScreen> createState() => _CreateGameScreenState();
@@ -22,6 +23,8 @@ class _CreateGameScreenState extends State<CreateGameScreen> {
   late bool _editingMetadata;
   late bool _hasBoard;
   Map<String, String>? _metadataBeforeEdit;
+  bool _saving = false;
+  bool _saveFailed = false;
 
   @override
   void initState() {
@@ -34,7 +37,7 @@ class _CreateGameScreenState extends State<CreateGameScreen> {
       _black.text = game.black;
       _event.text = game.event;
       _date.text = game.tags['Date'] ?? '';
-      _moves.text = game.raw.replaceAll(RegExp(r'^\[.*\]\s*$', multiLine: true), '').trim().replaceFirst(RegExp(r'\s+(1-0|0-1|1/2-1/2|\*)\s*$'), '');
+      _moves.text = game.rawMoveText.trim().replaceFirst(RegExp(r'(?:^|\s+)(1-0|0-1|1/2-1/2|\*)\s*$'), '');
       _result = ['*', '1-0', '0-1', '1/2-1/2'].contains(game.result) ? game.result : '*';
     }
   }
@@ -71,21 +74,36 @@ class _CreateGameScreenState extends State<CreateGameScreen> {
     setState(() { _metadataBeforeEdit = null; _editingMetadata = false; _hasBoard = true; });
   }
 
-  void _save() {
+  Future<void> _save() async {
+    if (_saving) return;
     if (!_formKey.currentState!.validate()) {
       setState(() => _editingMetadata = true);
       return;
     }
-    Navigator.of(context).pop({
+    final data = {
       'white': _white.text.trim(), 'black': _black.text.trim(),
       'event': _event.text.trim(), 'date': _date.text.trim(),
       'result': _result, 'moves': _moves.text.trim(),
-    });
+    };
+    final save = widget.onSave;
+    final navigator = Navigator.of(context);
+    if (save != null) {
+      setState(() { _saving = true; _saveFailed = false; });
+      try {
+        await save(data);
+      } catch (_) {
+        if (mounted) setState(() { _saving = false; _saveFailed = true; });
+        return;
+      }
+      if (!mounted) return;
+    }
+    navigator.pop(data);
   }
 
   @override
   Widget build(BuildContext context) => WillPopScope(
     onWillPop: () async {
+      if (_saving) return false;
       if (_editingMetadata && _hasBoard) { _cancelMetadata(); return false; }
       return true;
     },
@@ -124,13 +142,17 @@ class _CreateGameScreenState extends State<CreateGameScreen> {
           ]),
         ),
         ListView(padding: const EdgeInsets.all(8), children: [
+          if (_saveFailed) const Semantics(liveRegion: true,
+            child: Text('No se pudo guardar. Tu borrador sigue abierto; vuelve a intentarlo.')),
+          if (_saving) const LinearProgressIndicator(semanticsLabel: 'Guardando partida'),
           Card(child: Padding(padding: const EdgeInsets.all(8), child: GameEditor(
             initialPgn: widget.game?.raw,
+            readOnly: _saving,
             onChanged: (moves) => _moves.text = moves,
             toolbarActions: [
-              IconButton(tooltip: 'Editar datos de la partida', onPressed: _openMetadata,
+              IconButton(tooltip: 'Editar datos de la partida', onPressed: _saving ? null : _openMetadata,
                 icon: const Icon(Icons.edit_note)),
-              IconButton(tooltip: 'Guardar partida', onPressed: _save,
+              IconButton(tooltip: 'Guardar partida', onPressed: _saving ? null : _save,
                 icon: const Icon(Icons.save_outlined)),
             ],
           ))),

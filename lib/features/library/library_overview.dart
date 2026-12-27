@@ -18,6 +18,7 @@ class LibraryOverview extends StatelessWidget {
     required this.onTrash,
     this.onImport,
     this.onCreate,
+    this.importActivity,
     this.openingPath,
     required this.loadStatus,
     this.searchingPosition = false,
@@ -31,6 +32,7 @@ class LibraryOverview extends StatelessWidget {
   final ValueChanged<RecentDatabase>? onOpen;
   final VoidCallback onIndexed, onTrash;
   final VoidCallback? onImport, onCreate;
+  final PgnImportActivity? importActivity;
   final String? openingPath, actionError;
   final LibraryLoadStatus loadStatus;
   final bool searchingPosition;
@@ -53,6 +55,7 @@ class LibraryOverview extends StatelessWidget {
                     _LibraryIntro(
                       onImport: onImport,
                       onCreate: onCreate,
+                      importActivity: importActivity,
                       searchingPosition: searchingPosition,
                       error: actionError,
                       count: databases.length,
@@ -136,6 +139,7 @@ class _LibraryIntro extends StatelessWidget {
   const _LibraryIntro({
     this.onImport,
     this.onCreate,
+    this.importActivity,
     required this.searchingPosition,
     this.error,
     required this.count,
@@ -147,6 +151,7 @@ class _LibraryIntro extends StatelessWidget {
   final VoidCallback onTrash;
   final VoidCallback? onIndexed;
   final VoidCallback? onImport, onCreate;
+  final PgnImportActivity? importActivity;
   final bool searchingPosition;
   final String? error;
 
@@ -175,11 +180,35 @@ class _LibraryIntro extends StatelessWidget {
           ),
         ],
       ),
+      if (importActivity case final activity?) activity,
       if (searchingPosition)
         const LibraryNotice(
           text: 'Elige una base para buscar la posición.',
         ),
       if (error != null) LibraryNotice(text: error!),
+    ],
+  );
+}
+
+class PgnImportActivity extends StatelessWidget {
+  const PgnImportActivity({required this.progress, required this.cancelling,
+    required this.onCancel, super.key});
+
+  final double? progress;
+  final bool cancelling;
+  final VoidCallback onCancel;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Semantics(liveRegion: true, child: Text(cancelling ? 'Cancelando…' : 'Importando PGN…')),
+      LinearProgressIndicator(value: progress, semanticsLabel: 'Progreso de importación'),
+      Semantics(button: true, sortKey: const OrdinalSortKey(0),
+        child: TextButton(
+          onPressed: cancelling || progress == 1 ? null : onCancel,
+          child: const Text('Cancelar importación'),
+        )),
     ],
   );
 }
@@ -200,6 +229,7 @@ class _DatabaseTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final detail = [
+      if (database.isNative) 'SQLite editable',
       if (isOpening) 'Abriendo…' else if (isOpen) 'Abierta',
       if (database.gameCount case final count?)
         '$count ${count == 1 ? 'partida' : 'partidas'}',

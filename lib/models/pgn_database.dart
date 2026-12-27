@@ -10,6 +10,10 @@ class PgnGame {
   String get result => tags['Result'] ?? '*';
   String get event => tags['Event'] ?? 'Partida';
 
+  static final _leadingTags = RegExp(r'^(?:[ \t]*\[\w+[ \t]+"[^\r\n]*"\][ \t]*(?:\r?\n|$)(?:[ \t]*\r?\n)*)+');
+  String get headerText => _leadingTags.firstMatch(raw)?.group(0) ?? '';
+  String get rawMoveText => raw.substring(headerText.length);
+
   static List<PgnGame> parseAll(String source) {
     final starts = RegExp(r'^\[Event\s+"', multiLine: true).allMatches(source).toList();
     if (starts.isEmpty && source.trim().isEmpty) return const [];

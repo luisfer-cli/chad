@@ -16,13 +16,18 @@ class _NavigationStore extends DatabaseStore {
     '[Event "Dos"]\n[White "Beto"]\n\n1. d4 *'));
   int opens = 0;
   @override
-  Future<List<RecentDatabase>> recentSummaries() async => [
+  Future<List<RecentDatabase>> recentSummaries({bool includeNative = false}) async => [
     const RecentDatabase(name: 'uno.pgn', path: '/uno.pgn'),
   ];
   @override
-  Future<PgnDatabase> openRecent(RecentDatabase database) async { opens++; return first; }
+  Future<PgnDatabase> openRecent(RecentDatabase database) async {
+    if (database.path == second.path) return second;
+    opens++;
+    return first;
+  }
   @override
-  Future<PgnDatabase?> importPgn() async => second;
+  Future<RecentDatabase?> importPgn({void Function(double)? onProgress,
+    bool Function()? isCancelled}) async => RecentDatabase(name: second.name, path: second.path);
 }
 
 void main() {

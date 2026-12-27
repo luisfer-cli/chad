@@ -86,6 +86,8 @@ class _ChadHomePageState extends State<ChadHomePage> {
   List<RecentDatabase> _recent = const [];
   String? _openingRecent;
   bool _importing = false;
+  bool _cancelImport = false;
+  double? _importProgress;
   int _selectedTab = 0;
   int _section = 0;
   bool _showDatabase = false;
@@ -101,7 +103,7 @@ class _ChadHomePageState extends State<ChadHomePage> {
 
   Future<void> _refreshRecent() async {
     try {
-      final recent = await _store.recentSummaries();
+      final recent = await _store.recentSummaries(includeNative: true);
       if (mounted) setState(() {
         _recent = recent;
         _libraryStatus = LibraryLoadStatus.ready;
@@ -115,17 +117,29 @@ class _ChadHomePageState extends State<ChadHomePage> {
     if (_openingRecent != null || _importing) return;
     final existing = _tabs.indexWhere((tab) => tab.path == database.path);
     if (existing >= 0) { _open(_tabs[existing]); return; }
+    if (database.isNative || (database.prefersIndexed && _positionFilter == null)) {
+      final edit = await Navigator.of(context).push<bool>(MaterialPageRoute(
+        builder: (_) => IndexedDatabaseScreen(database: database, allowFullOpen: !database.isNative,
+          store: _store, onLibraryChanged: _refreshRecent),
+      ));
+      if (!mounted || database.isNative || edit != true || _openingRecent != null || _importing) return;
+    }
+    await _openEditable(database);
+  }
+
+  Future<void> _openEditable(RecentDatabase database) async {
+    final messenger = ScaffoldMessenger.of(context);
     setState(() => _openingRecent = database.path);
     try {
       final loaded = await _store.openRecent(database);
       if (mounted) {
         setState(() => _recent = [for (final item in _recent)
           if (item.path == loaded.path) RecentDatabase(name: item.name, path: item.path,
-            gameCount: loaded.games.length) else item]);
+            gameCount: loaded.games.length, sizeBytes: item.sizeBytes) else item]);
         _open(loaded);
       }
     } catch (_) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+      if (mounted) messenger.showSnackBar(const SnackBar(
         content: Text('No se pudo abrir la base. Comprueba que el archivo siga disponible.')));
     } finally {
       if (mounted) setState(() => _openingRecent = null);
@@ -139,7 +153,8 @@ class _ChadHomePageState extends State<ChadHomePage> {
         onPressed: () => Navigator.pop(context, item), child: Text(item.name))],
     ));
     if (!mounted || selected == null) return;
-    await Navigator.of(context).push(MaterialPageRoute(builder: (_) => IndexedDatabaseScreen(database: selected)));
+    await Navigator.of(context).push(MaterialPageRoute(builder: (_) => IndexedDatabaseScreen(
+      database: selected, store: _store, onLibraryChanged: _refreshRecent)));
   }
 
   Future<void> _openTrash() async {
@@ -187,19 +202,30 @@ class _ChadHomePageState extends State<ChadHomePage> {
 
   Future<void> _import() async {
     if (_importing || _openingRecent != null) return;
-    setState(() { _error = null; _importing = true; });
+    setState(() {
+      _error = null;
+      _cancelImport = false;
+      _importProgress = null;
+      _importing = true;
+    });
+    RecentDatabase? imported;
     try {
-      final database = await _store.importPgn();
-      if (database != null) {
-        await _refreshRecent();
-        _open(database);
-      }
+      imported = await _store.importPgn(
+        isCancelled: () => _cancelImport || !mounted,
+        onProgress: (progress) {
+          if (mounted && !_cancelImport) setState(() => _importProgress = progress);
+        },
+      );
+      if (imported != null && mounted) await _refreshRecent();
     } on FormatException {
-      if (mounted) setState(() => _error = 'No se pudo importar el archivo. Comprueba que sea un PGN codificado en UTF-8.');
+      if (mounted) setState(() => _error = 'Importa un PGN no vacío y codificado en UTF-8.');
     } catch (_) {
       if (mounted) setState(() => _error = 'No se pudo importar la base. Comprueba el archivo e inténtalo de nuevo.');
     } finally {
       if (mounted) setState(() => _importing = false);
+    }
+    if (mounted && imported != null && !_cancelImport && _section == 0 && !_showDatabase) {
+      await _openRecent(imported);
     }
   }
 
@@ -219,7 +245,7 @@ class _ChadHomePageState extends State<ChadHomePage> {
       for (final database in _tabs) RecentDatabase(name: database.name,
         path: database.path, gameCount: database.games.length),
       for (final database in _recent)
-        if (!libraryOpenPaths.contains(database.path)) database,
+        if (!libraryOpenPaths.contains(database.path) && (_positionFilter == null || !database.isNative)) database,
     ];
     final canOpen = !_importing && _openingRecent == null;
     final size = MediaQuery.sizeOf(context);
@@ -248,7 +274,7 @@ class _ChadHomePageState extends State<ChadHomePage> {
         }),
       ),
       body: Column(children: [
-        if (_importing || _openingRecent != null)
+        if (_openingRecent != null)
           Semantics(label: 'Abriendo PGN', child: const LinearProgressIndicator()),
         Expanded(child: Row(children: [
         SizedBox(width: wide ? railWidth : 0, child: wide ? LayoutBuilder(builder: (context, constraints) =>
@@ -273,6 +299,11 @@ class _ChadHomePageState extends State<ChadHomePage> {
             LibraryOverview(databases: libraryDatabases, openPaths: libraryOpenPaths,
               onRefresh: _refreshRecent, onOpen: canOpen ? _openRecent : null,
               onImport: canOpen ? _import : null, onCreate: canOpen ? _createDatabase : null,
+              importActivity: _importing ? PgnImportActivity(
+                progress: _importProgress,
+                cancelling: _cancelImport,
+                onCancel: () => setState(() => _cancelImport = true),
+              ) : null,
               onIndexed: () => _browseIndexed(libraryDatabases), onTrash: _openTrash,
               openingPath: _openingRecent,
               loadStatus: _libraryStatus, actionError: _error,

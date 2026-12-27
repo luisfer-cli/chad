@@ -6,15 +6,35 @@ import 'package:flutter/foundation.dart' show compute;
 import 'package:path_provider/path_provider.dart';
 import 'package:path/path.dart' as path;
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sqflite/sqflite.dart' show DatabaseFactory;
 
 import '../models/pgn_database.dart';
+import 'pgn_offset_index.dart';
+import 'sqlite_game_archive.dart';
 
 /// A recent database reference, without reading or parsing the PGN.
 class RecentDatabase {
-  const RecentDatabase({required this.name, required this.path, this.gameCount});
+  const RecentDatabase({required this.name, required this.path, this.gameCount, this.sizeBytes,
+    this.isNative = false});
   final String name;
   final String path;
   final int? gameCount;
+  final int? sizeBytes;
+  final bool isNative;
+
+  // Keep the classic editor for smaller databases. This is a conservative
+  // rollout threshold, not a guarantee about a particular device's RAM.
+  bool get prefersIndexed => (sizeBytes ?? 0) >= 8 * 1024 * 1024;
+}
+
+class _DiscardDecodedText implements Sink<String> {
+  const _DiscardDecodedText();
+
+  @override
+  void add(String _) {}
+
+  @override
+  void close() {}
 }
 
 class DeletedDatabase {
@@ -31,9 +51,11 @@ class PartialMoveException implements Exception {
 }
 
 class DatabaseStore {
-  DatabaseStore({Future<Directory> Function()? documentsDirectory})
-      : _documentsDirectory = documentsDirectory ?? getApplicationDocumentsDirectory;
+  DatabaseStore({Future<Directory> Function()? documentsDirectory, DatabaseFactory? sqliteFactory})
+      : _documentsDirectory = documentsDirectory ?? getApplicationDocumentsDirectory,
+        _sqliteFactory = sqliteFactory;
   final Future<Directory> Function() _documentsDirectory;
+  final DatabaseFactory? _sqliteFactory;
   static const _indexKey = 'recent_pgn_paths_v1';
   static const _recentCountsKey = 'recent_pgn_counts_v1';
 
@@ -108,7 +130,7 @@ class DatabaseStore {
   }
 
   /// Lists recent paths without loading the contents of any database.
-  Future<List<RecentDatabase>> recentSummaries() async {
+  Future<List<RecentDatabase>> recentSummaries({bool includeNative = false}) async {
     final prefs = await SharedPreferences.getInstance();
     final paths = prefs.getStringList(_indexKey) ?? const <String>[];
     final cached = _decodeRecentCounts(prefs.getString(_recentCountsKey));
@@ -121,9 +143,111 @@ class DatabaseStore {
       final count = entry is Map && entry['size'] == stat.size &&
           entry['modified'] == stat.modified.millisecondsSinceEpoch && entry['count'] is int &&
           (entry['count'] as int) >= 0 ? entry['count'] as int : null;
-      databases.add(RecentDatabase(name: file.uri.pathSegments.last, path: path, gameCount: count));
+      databases.add(RecentDatabase(name: file.uri.pathSegments.last, path: path,
+        gameCount: count, sizeBytes: stat.size));
+    }
+    if (includeNative) {
+      final directory = Directory(path.join((await _documentsDirectory()).path, 'native_databases'));
+      if (await directory.exists()) {
+        final native = <RecentDatabase>[];
+        await for (final entry in directory.list(followLinks: false)) {
+          if (entry is! File || path.extension(entry.path) != SqliteGameArchive.extension) continue;
+          final stat = await entry.stat();
+          if (stat.type == FileSystemEntityType.file && stat.size > 0) {
+            native.add(RecentDatabase(name: path.basename(entry.path), path: entry.path,
+              sizeBytes: stat.size, isNative: true));
+          }
+        }
+        native.sort((a, b) => a.name.compareTo(b.name));
+        databases.insertAll(0, native);
+      }
     }
     return databases;
+  }
+
+  /// The PGN is the migration source, not a file the native editor modifies.
+  Future<RecentDatabase> createNativeCopy(RecentDatabase source, {
+    void Function(double)? onProgress,
+    bool Function()? isCancelled,
+  }) async {
+    void checkCancelled() {
+      if (isCancelled?.call() ?? false) throw const ArchiveOperationCancelled();
+    }
+    checkCancelled();
+    if (source.isNative) throw ArgumentError('Se esperaba una base PGN.');
+    final parent = Directory(path.join((await _documentsDirectory()).path, 'native_databases'));
+    await parent.create(recursive: true);
+    final stage = await parent.createTemp('.conversion-');
+    final staged = File(path.join(stage.path, 'archive.chad'));
+    final archive = SqliteGameArchive(staged.path, factory: _sqliteFactory);
+    final index = PgnOffsetIndex(factory: _sqliteFactory,
+      databasePath: _sqliteFactory == null ? null : path.join(parent.path, '.offsets.db'));
+    File? destination;
+    var published = false;
+    try {
+      final total = await index.ensureIndexed(source.path, onProgress: (value) {
+        checkCancelled();
+        onProgress?.call(value.clamp(0.0, 1.0).toDouble() / 2);
+      });
+      checkCancelled();
+      onProgress?.call(.5);
+      Stream<(IndexedGameSummary, String)> rows() async* {
+        await for (final row in index.rawGames(source.path)) {
+          checkCancelled();
+          if (row.$1.index >= total) throw StateError('El PGN cambió durante la conversión.');
+          yield row;
+          if ((row.$1.index + 1) % 256 == 0) {
+            onProgress?.call(.5 + .49 * (row.$1.index + 1) / total);
+          }
+        }
+        checkCancelled();
+      }
+      final count = await archive.importGames(rows());
+      if (count != total) throw StateError('El PGN cambió durante la conversión.');
+      // Close SQLite before moving the database out of its staging directory.
+      await archive.close();
+      final stem = path.basenameWithoutExtension(source.path);
+      for (var copy = 0; ; copy++) {
+        checkCancelled();
+        final name = copy == 0 ? stem : '${stem}_$copy';
+        final candidate = File(path.join(parent.path, '$name${SqliteGameArchive.extension}'));
+        try {
+          await candidate.create(exclusive: true);
+          destination = candidate;
+          break;
+        } on PathExistsException {
+          // Avoid overwriting another archive.
+        }
+      }
+      final targetPath = destination!.path;
+      checkCancelled();
+      await staged.rename(targetPath);
+      published = true;
+      return RecentDatabase(name: path.basename(targetPath), path: targetPath,
+        isNative: true, gameCount: count);
+    } finally {
+      try {
+        await archive.close();
+      } finally {
+        try {
+          await index.close();
+        } finally {
+          if (!published && destination != null) await destination.delete();
+          await stage.delete(recursive: true);
+        }
+      }
+    }
+  }
+
+  Future<RecentDatabase?> exportNativeCopy(RecentDatabase source, {bool Function()? isCancelled}) async {
+    if (!source.isNative) throw ArgumentError('Se esperaba una base SQLite.');
+    final archive = SqliteGameArchive(source.path, factory: _sqliteFactory);
+    try {
+      return await archive.withPgnBytes((bytes) => importPgnStream(
+        '${path.basenameWithoutExtension(source.name)}_export.pgn', bytes, isCancelled: isCancelled));
+    } finally {
+      await archive.close();
+    }
   }
 
   static Map<String, dynamic> _decodeRecentCounts(String? source) {
@@ -225,7 +349,7 @@ class DatabaseStore {
     return PgnDatabase(name: database.name, path: database.path, games: games);
   }
 
-  String _gamePgn({required String white, required String black,
+  static String _gamePgn({required String white, required String black,
       required String event, required String date, required String result,
       required String moves}) => '[Event "${_escape(event)}"]\n'
       '[Site "?"]\n[Date "$date"]\n[Round "?"]\n'
@@ -240,20 +364,8 @@ class DatabaseStore {
     required String result,
     required String moves,
   }) async {
-    var generated = _gamePgn(white: white, black: black, event: event,
-        date: date, result: result, moves: moves);
-    // Preserve unedited Site and Round tags, as well as non-standard metadata.
-    for (final tag in ['Site', 'Round']) {
-      final match = RegExp('^\\[$tag\\s+".*"\\]\\s*\$', multiLine: true).firstMatch(oldGame.raw);
-      if (match != null) generated = generated.replaceFirst('[$tag "?"]', match.group(0)!.trim());
-    }
-    const replacedTags = {'Event', 'Site', 'Date', 'Round', 'White', 'Black', 'Result'};
-    final extraTags = RegExp(r'^\[(\w+)\s+".*"\]\s*$', multiLine: true)
-        .allMatches(oldGame.raw)
-        .where((match) => !replacedTags.contains(match.group(1)))
-        .map((match) => match.group(0)!.trim())
-        .join('\n');
-    final replacement = extraTags.isEmpty ? generated : generated.replaceFirst('\n\n', '\n$extraTags\n\n');
+    final replacement = editedGamePgn(oldGame, white: white, black: black, event: event,
+      date: date, result: result, moves: moves);
     final index = database.games.indexOf(oldGame);
     if (index < 0) throw StateError('La partida ya no está en la base.');
     final (source, start, end) = await _gameSpan(database, index);
@@ -261,6 +373,26 @@ class DatabaseStore {
     final games = await _parse(updated);
     await _writeAtomically(File(database.path), updated, expectedSource: source);
     return PgnDatabase(name: database.name, path: database.path, games: games);
+  }
+
+  static String editedGamePgn(PgnGame oldGame, {required String white, required String black,
+    required String event, required String date, required String result, required String moves}) {
+    var generated = _gamePgn(white: white, black: black, event: event,
+        date: date, result: result, moves: moves);
+    // Preserve unedited tags without treating bracketed lines inside comments
+    // as extra headers.
+    final header = oldGame.headerText;
+    for (final tag in ['Site', 'Round']) {
+      final match = RegExp('^\\[$tag\\s+".*"\\]\\s*\$', multiLine: true).firstMatch(header);
+      if (match != null) generated = generated.replaceFirst('[$tag "?"]', match.group(0)!.trim());
+    }
+    const replacedTags = {'Event', 'Site', 'Date', 'Round', 'White', 'Black', 'Result'};
+    final extraTags = RegExp(r'^\[(\w+)\s+".*"\]\s*$', multiLine: true)
+        .allMatches(header)
+        .where((match) => !replacedTags.contains(match.group(1)))
+        .map((match) => match.group(0)!.trim())
+        .join('\n');
+    return extraTags.isEmpty ? generated : generated.replaceFirst('\n\n', '\n$extraTags\n\n');
   }
 
   Future<PgnDatabase> removeGame(PgnDatabase database, PgnGame game) async {
@@ -664,7 +796,7 @@ class DatabaseStore {
     return PgnDatabase(name: path.basename(target.path), path: target.path, games: games);
   }
 
-  String _escape(String value) => value.replaceAll('"', "'");
+  static String _escape(String value) => value.replaceAll('"', "'");
 
   Future<void> _remember(String path) async {
     final prefs = await SharedPreferences.getInstance();
@@ -705,36 +837,102 @@ class DatabaseStore {
     return PgnDatabase(name: file.uri.pathSegments.last, path: file.path, games: games);
   }
 
-  Future<PgnDatabase?> importPgn() async {
+  Future<RecentDatabase?> importPgn({
+    void Function(double)? onProgress,
+    bool Function()? isCancelled,
+  }) async {
     final result = await FilePicker.platform.pickFiles(
       type: FileType.custom,
       allowedExtensions: const ['pgn'],
-      withData: true,
+      withData: false,
+      withReadStream: true,
     );
-    if (result == null || result.files.isEmpty) return null;
+    if (result == null || result.files.isEmpty || (isCancelled?.call() ?? false)) return null;
     final picked = result.files.single;
-    final bytes = picked.bytes;
-    if (bytes == null) throw const FormatException('No se pudo leer el archivo.');
-    // Reject invalid UTF-8 rather than silently replacing bytes in the source.
-    final source = utf8.decode(bytes);
-    final games = await _parse(source);
-    final directory = await getApplicationDocumentsDirectory();
-    final pgnDirectory = Directory('${directory.path}/databases');
-    await pgnDirectory.create(recursive: true);
-    final safeName = picked.name.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
-    final dot = safeName.toLowerCase().endsWith('.pgn') ? safeName.length - 4 : safeName.length;
-    final stem = safeName.substring(0, dot);
-    final suffix = safeName.substring(dot);
-    var file = File('${pgnDirectory.path}/$safeName');
-    for (var copy = 1; await file.exists(); copy++) {
-      file = File('${pgnDirectory.path}/${stem}_$copy$suffix');
+    final pickedPath = picked.path;
+    final stream = picked.readStream ?? (pickedPath == null ? null : File(pickedPath).openRead());
+    if (stream == null) throw const FormatException('No se pudo leer el archivo.');
+    return importPgnStream(picked.name, stream, totalBytes: picked.size,
+      onProgress: onProgress, isCancelled: isCancelled);
+  }
+
+  /// Copies and validates incrementally, without decoding the full PGN or
+  /// building a game list. A cancelled or failed import is never registered.
+  Future<RecentDatabase?> importPgnStream(String name, Stream<List<int>> bytes, {
+    int? totalBytes,
+    void Function(double)? onProgress,
+    bool Function()? isCancelled,
+  }) async {
+    bool cancelled() => isCancelled?.call() ?? false;
+    if (cancelled()) return null;
+    final directory = await _documentsDirectory();
+    final library = Directory(path.join(directory.path, 'databases'));
+    await library.create(recursive: true);
+    final staging = await library.createTemp('.chad-import-');
+    final pending = File(path.join(staging.path, 'pending.pgn'));
+    File? destination;
+    var registered = false;
+    try {
+      final output = await pending.open(mode: FileMode.write);
+      final validator = const Utf8Decoder().startChunkedConversion(const _DiscardDecodedText());
+      var size = 0;
+      var percent = -1;
+      try {
+        await for (final chunk in bytes) {
+          if (cancelled()) return null;
+          validator.add(chunk);
+          await output.writeFrom(chunk);
+          size += chunk.length;
+          if (totalBytes != null && totalBytes > 0 && onProgress != null) {
+            // Reserve 100% for a committed import; don't rebuild UI per chunk.
+            final next = (100 * size ~/ totalBytes).clamp(0, 99);
+            if (next != percent) {
+              percent = next.toInt();
+              onProgress(percent / 100);
+            }
+          }
+          if (cancelled()) return null;
+        }
+        validator.close();
+        if (size == 0) throw const FormatException('El archivo está vacío.');
+        await output.flush();
+      } finally {
+        await output.close();
+      }
+
+      final safeName = name.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
+      final stem = safeName.toLowerCase().endsWith('.pgn')
+          ? safeName.substring(0, safeName.length - 4) : safeName;
+      if (stem.isEmpty || stem == '.' || stem == '..') throw const FormatException('Nombre no válido.');
+      for (var copy = 0; ; copy++) {
+        if (cancelled()) return null;
+        final basename = copy == 0 ? stem : '${stem}_$copy';
+        final candidate = File(path.join(library.path, '$basename.pgn'));
+        try {
+          await candidate.create(exclusive: true);
+          destination = candidate;
+          break;
+        } on PathExistsException {
+          // A concurrent import may have already reserved this name.
+        }
+      }
+      if (cancelled()) return null;
+      final target = await pending.rename(destination!.path);
+      if (cancelled()) return null;
+      await _remember(target.path);
+      registered = true;
+      onProgress?.call(1);
+      return RecentDatabase(name: path.basename(target.path), path: target.path, sizeBytes: size);
+    } finally {
+      try {
+        if (!registered && destination != null) await destination.delete();
+      } finally {
+        try {
+          await staging.delete(recursive: true);
+        } on FileSystemException {
+          if (!registered) rethrow;
+        }
+      }
     }
-    await _writeAtomically(file, source);
-    await _remember(file.path);
-    return PgnDatabase(
-      name: file.uri.pathSegments.last,
-      path: file.path,
-      games: games,
-    );
   }
 }

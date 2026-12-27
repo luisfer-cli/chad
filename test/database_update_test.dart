@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:chad/models/pgn_database.dart';
@@ -85,6 +86,68 @@ void main() {
     final reopened = await store.openRecent((await store.recentSummaries()).single);
     expect(reopened.games, hasLength(2));
     expect((await store.recentSummaries()).single.gameCount, 2);
+  });
+
+  test('importa por bloques sin alterar bytes ni sobrescribir otra base', () async {
+    final directory = await Directory.systemTemp.createTemp('chad_stream_');
+    addTearDown(() => directory.delete(recursive: true));
+    final store = DatabaseStore(documentsDirectory: () async => directory);
+    final bytes = utf8.encode('\ufeff[Event "Torneo"]\r\n[White "José"]\r\n\r\n'
+        '1. e4 {anotación} (1. d4) *\r\n');
+    final progress = <double>[];
+    final input = Stream<List<int>>.fromIterable(bytes.map((byte) => [byte]));
+    final first = (await store.importPgnStream('torneo.pgn', input,
+      totalBytes: bytes.length, onProgress: progress.add))!;
+    final second = (await store.importPgnStream('torneo.pgn', Stream.value([42])))!;
+
+    expect(first.name, 'torneo.pgn');
+    expect(second.name, 'torneo_1.pgn');
+    expect(first.sizeBytes, bytes.length);
+    expect(await File(first.path).readAsBytes(), bytes);
+    expect((await store.openRecent(first)).games.single.white, 'José');
+    expect(progress, orderedEquals([...progress]..sort()));
+    expect(progress.last, 1);
+    expect((await store.recentSummaries()).map((item) => item.path), [second.path, first.path]);
+  });
+
+  test('una importación cancelada o con UTF-8 inválido no se publica', () async {
+    final directory = await Directory.systemTemp.createTemp('chad_stream_failure_');
+    addTearDown(() => directory.delete(recursive: true));
+    final store = DatabaseStore(documentsDirectory: () async => directory);
+    final library = Directory('${directory.path}/databases');
+    var cancelled = false;
+    var requestedSecondChunk = false;
+    Stream<List<int>> chunks() async* {
+      yield [42];
+      requestedSecondChunk = true;
+      yield [42];
+    }
+
+    expect(await store.importPgnStream('cancel.pgn', chunks(), totalBytes: 2,
+      onProgress: (_) => cancelled = true, isCancelled: () => cancelled), isNull);
+    expect(requestedSecondChunk, isFalse);
+    // The incomplete sequence can only be rejected when the decoder closes.
+    await expectLater(store.importPgnStream('invalido.pgn',
+      Stream.fromIterable(<List<int>>[[42], [0xc3]])), throwsFormatException);
+    expect(await store.recentSummaries(), isEmpty);
+    expect(await library.list().toList(), isEmpty);
+  });
+
+  test('la biblioteca detecta bases grandes sin leer su contenido', () async {
+    final directory = await Directory.systemTemp.createTemp('chad_large_route_');
+    addTearDown(() => directory.delete(recursive: true));
+    final file = File('${directory.path}/grande.pgn');
+    final handle = await file.open(mode: FileMode.write);
+    try {
+      await handle.truncate(8 * 1024 * 1024);
+    } finally {
+      await handle.close();
+    }
+    SharedPreferences.setMockInitialValues({'recent_pgn_paths_v1': [file.path]});
+    final store = DatabaseStore();
+    final entry = (await store.recentSummaries()).single;
+    expect(entry.prefersIndexed, isTrue);
+    expect(entry.gameCount, isNull);
   });
 
   test('importa descargas en bases nuevas sin sobrescribir archivos existentes', () async {
