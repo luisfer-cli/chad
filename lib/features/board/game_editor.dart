@@ -630,12 +630,12 @@ class _MoveTreePanelState extends State<_MoveTreePanel> {
           onAnchor: identical(move, current) ? (context) => _activeContext = context : null,
           selected: identical(move, current), onTap: () {
             if (identical(move, current) && onActions != null) {
-              onActions!(move);
+              onActions(move);
             } else {
               widget.onSelect(move);
             }
           },
-          onLongPress: onActions == null ? null : () => onActions!(move)));
+          onLongPress: onActions == null ? null : () => onActions(move)));
         if (!hideFuture && identical(node, node.parent!.children.first)) {
           for (final alternate in node.parent!.children.skip(1)) {
             addLine(alternate, variation: true);
