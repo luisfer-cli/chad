@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:chad/features/analysis/opening_explorer_screen.dart';
 import 'package:chad/features/board/chess_board.dart';
 import 'package:chad/features/board/eco_label.dart';
@@ -11,10 +13,10 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   testWidgets('el tablero muestra el código y el nombre de la última apertura conocida', (tester) async {
-    await tester.runAsync(() => EcoOpenings.load());
+    final catalog = Future.value(EcoOpenings.fromTsv(File('assets/openings/eco.tsv').readAsStringSync()));
     chess.Position position = chess.Chess.initial;
     for (final san in ['e4', 'c5']) { position = position.play(position.parseSan(san)!); }
-    await tester.pumpWidget(MaterialApp(home: Scaffold(body: EcoLabel(positions: [position]))));
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: EcoLabel(positions: [position], catalogFuture: catalog))));
     await tester.pump();
     expect(find.text('B20 · Sicilian Defense'), findsOneWidget);
   });
@@ -50,8 +52,10 @@ void main() {
     await tester.pump(const Duration(milliseconds: 450));
     expect(find.text('3 partidas en esta posición'), findsOneWidget);
     final move = find.widgetWithText(TextButton, 'e4');
-    await tester.scrollUntilVisible(move, 120, scrollable: find.byType(Scrollable).first);
     expect(find.text('Tablas 1 (33 %)'), findsWidgets);
+    await tester.scrollUntilVisible(move.hitTestable(), 120, scrollable: find.byType(Scrollable).first);
+    await tester.pump();
+    expect(move.hitTestable(), findsOneWidget);
     await tester.tap(move);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 450));

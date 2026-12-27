@@ -6,12 +6,13 @@ import '../../models/eco_openings.dart';
 /// Positions are ordered from the current position backwards along its line.
 /// Keep a placeholder until an opening can be identified; long names can wrap.
 class EcoLabel extends StatelessWidget {
-  const EcoLabel({required this.positions, super.key});
+  const EcoLabel({required this.positions, this.catalogFuture, super.key});
   final List<chess.Position> positions;
+  final Future<EcoOpenings>? catalogFuture;
 
   @override
   Widget build(BuildContext context) => FutureBuilder<EcoOpenings>(
-    future: EcoOpenings.load(),
+    future: catalogFuture ?? EcoOpenings.load(),
     builder: (context, snapshot) {
       EcoOpening? opening;
       final catalog = snapshot.data;
