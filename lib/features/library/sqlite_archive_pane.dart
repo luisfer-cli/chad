@@ -363,7 +363,7 @@ class _SqliteArchivePaneState extends State<SqliteArchivePane> {
         onReset: _boardPosition.fen == chess.Chess.initial.fen && _trail.length == 1 ? null : _resetPosition,
         onToggleFilter: () => _updatePositionFilter(_fen == null ? _boardPosition.fen : null),
       ));
-      return Scaffold(primary: false, endDrawerEnableOpenDrag: !locked,
+      return Scaffold(primary: false, endDrawerEnableOpenDragGesture: !locked,
         onEndDrawerChanged: (open) { if (open && _fen == null) _updatePositionFilter(_boardPosition.fen); },
         endDrawer: wide ? null : Drawer(width: (constraints.maxWidth * .92).clamp(0.0, 380.0).toDouble(), child: panel),
         body: Builder(builder: (context) {
