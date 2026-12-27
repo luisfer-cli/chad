@@ -11,6 +11,8 @@ import '../models/pgn_database.dart';
 import 'pgn_offset_index.dart';
 import 'position_search.dart';
 
+part 'sqlite_workspace_queries.dart';
+
 class ArchiveOperationCancelled implements Exception {
   const ArchiveOperationCancelled();
 }
@@ -27,8 +29,14 @@ class SqliteGameArchive {
   Future<Database>? _opening;
 
   Future<Database> get _db => _opening ??= _factory.openDatabase(filename,
-    options: OpenDatabaseOptions(singleInstance: false, version: 1,
-      onConfigure: (db) => db.execute('PRAGMA foreign_keys = ON'),
+    options: OpenDatabaseOptions(singleInstance: false, version: 2,
+      onConfigure: (db) async {
+        await db.execute('PRAGMA foreign_keys = ON');
+        // Cross-file moves rely on SQLite's rollback super-journal, not WAL.
+        final journal = (await db.rawQuery('PRAGMA journal_mode')).single.values.single;
+        if (journal == 'wal') await db.rawQuery('PRAGMA journal_mode = DELETE');
+      },
+      onUpgrade: (db, _, _) => _upgradeWorkspace(db),
       onCreate: (db, _) async {
         await db.execute('''CREATE TABLE info (id INTEGER PRIMARY KEY CHECK(id = 1),
           game_count INTEGER NOT NULL, positions_ready INTEGER NOT NULL DEFAULT 0,
@@ -42,6 +50,7 @@ class SqliteGameArchive {
           game INTEGER NOT NULL REFERENCES games(ordinal) ON DELETE CASCADE,
           san TEXT NOT NULL, PRIMARY KEY(position, game, san)) WITHOUT ROWID''');
         await db.execute('CREATE INDEX occurrences_by_game ON occurrences(game)');
+        await _upgradeWorkspace(db);
       },
     )).catchError((Object error, StackTrace stack) {
       _opening = null;
@@ -58,6 +67,17 @@ class SqliteGameArchive {
       (await db.query('info', where: 'id = 1')).single;
 
   Future<int> count() async => (await _info(await _db))['game_count'] as int;
+
+  Future<List<IndexedGameSummary>> findGames({int? from, bool reverse = false,
+      String? player, String? result, String? fen, int limit = 51}) =>
+    this._findGames(from: from, reverse: reverse, player: player, result: result, fen: fen, limit: limit);
+
+  Future<List<ArchivePlayer>> players({String query = '', String? after, int limit = 51}) =>
+    this._players(query: query, after: after, limit: limit);
+
+  Future<int> transferTo(SqliteGameArchive destination, {Set<int>? ids,
+      bool move = false, bool skipDuplicates = false}) =>
+    this._transferTo(destination, ids: ids, move: move, skipDuplicates: skipDuplicates);
 
   /// Only used to populate a newly staged archive prior to publication.
   Future<int> importGames(Stream<(IndexedGameSummary, String)> rows) async {
@@ -82,7 +102,7 @@ class SqliteGameArchive {
       }
       if (pending > 0) await batch.commit(noResult: true);
       if (count == 0) throw const FormatException('No hay partidas para convertir.');
-      await txn.update('info', {'game_count': count}, where: 'id = 1');
+      await txn.update('info', {'game_count': count, 'next_ordinal': count}, where: 'id = 1');
       return count;
     });
   }
@@ -91,7 +111,7 @@ class SqliteGameArchive {
     if (offset < 0 || limit < 1 || limit > 500) throw RangeError('Página inválida.');
     final rows = await (await _db).query('games',
       columns: ['ordinal', 'white', 'black', 'event', 'result'],
-      where: 'ordinal >= ?', whereArgs: [offset], orderBy: 'ordinal', limit: limit);
+      where: 'removed = 0 AND ordinal >= ?', whereArgs: [offset], orderBy: 'ordinal', limit: limit);
     return [for (final row in rows) IndexedGameSummary(index: row['ordinal'] as int,
       white: row['white'] as String, black: row['black'] as String,
       event: row['event'] as String, result: row['result'] as String)];
@@ -115,13 +135,13 @@ class SqliteGameArchive {
     final db = await _db;
     await db.transaction((txn) async {
       final current = await txn.query('games', columns: ['position_error'],
-        where: 'ordinal = ?', whereArgs: [ordinal]);
+        where: 'ordinal = ? AND removed = 0', whereArgs: [ordinal]);
       if (current.isEmpty || await _singleRaw(txn, ordinal) != expectedRaw) {
         throw StateError('La partida cambió. Vuelve a abrirla.');
       }
       final info = await _info(txn);
-      final ready = info['positions_ready'] == 1;
-      final positions = ready ? await compute(_collectPositions, updated.raw) : null;
+      final positions = ordinal < (info['indexed_until'] as int)
+          ? await compute(_collectPositions, updated.raw) : null;
       await txn.update('games', {'raw': updated.raw, 'white': updated.white, 'black': updated.black,
         'event': updated.event, 'result': updated.result, 'position_result': positions?.$3,
         'position_error': positions?.$2 == true ? 1 : 0},
@@ -142,7 +162,7 @@ class SqliteGameArchive {
 
   static Future<String?> _singleRaw(DatabaseExecutor db, int ordinal) async {
     final rows = await db.rawQuery('SELECT bytes, raw FROM (SELECT length(CAST(raw AS BLOB)) AS bytes, '
-      'CASE WHEN length(CAST(raw AS BLOB)) <= ? THEN raw END AS raw FROM games WHERE ordinal = ?)',
+      'CASE WHEN length(CAST(raw AS BLOB)) <= ? THEN raw END AS raw FROM games WHERE ordinal = ? AND removed = 0)',
       [_payloadBudget, ordinal]);
     if (rows.isEmpty) return null;
     final size = rows.single['bytes'] as int;
@@ -164,9 +184,11 @@ class SqliteGameArchive {
   }
 
   // Fetch bounded payload pages for export/indexing inside a consistent view.
-  static Future<List<Map<String, Object?>>> _rawPage(DatabaseExecutor db, int offset) async {
+  static Future<List<Map<String, Object?>>> _rawPage(DatabaseExecutor db, int offset,
+      {bool includeRemoved = false}) async {
+    final active = includeRemoved ? '' : 'AND removed = 0';
     final sizes = await db.rawQuery('SELECT ordinal, length(CAST(raw AS BLOB)) AS bytes '
-        'FROM games WHERE ordinal >= ? ORDER BY ordinal LIMIT 128', [offset]);
+        'FROM games WHERE ordinal >= ? $active ORDER BY ordinal LIMIT 128', [offset]);
     if (sizes.isEmpty) return const [];
     final firstBytes = sizes.first['bytes'] as int;
     if (firstBytes > _payloadBudget) {
@@ -180,7 +202,7 @@ class SqliteGameArchive {
       if (end > offset && bytes > _payloadBudget) break;
       end = (row['ordinal'] as int) + 1;
     }
-    return db.query('games', columns: ['ordinal', 'raw'], where: 'ordinal >= ? AND ordinal < ?',
+    return db.query('games', columns: ['ordinal', 'raw'], where: 'ordinal >= ? AND ordinal < ? $active',
       whereArgs: [offset, end], orderBy: 'ordinal');
   }
 
@@ -213,9 +235,10 @@ class SqliteGameArchive {
     await db.transaction((txn) async {
       final info = await _info(txn);
       if (info['positions_ready'] == 1) return;
-      final count = info['game_count'] as int;
-      var skipped = 0;
-      var offset = 0;
+      final end = info['next_ordinal'] as int;
+      final start = info['indexed_until'] as int;
+      var skipped = info['skipped'] as int;
+      var offset = start;
       final port = ReceivePort();
       final responses = StreamIterator<dynamic>(port);
       Isolate? worker;
@@ -226,10 +249,10 @@ class SqliteGameArchive {
           throw StateError('No se pudo iniciar el índice.');
         }
         final receiver = responses.current as SendPort;
-        while (offset < count) {
+        while (offset < end) {
           checkCancellation();
-          final rows = await _rawPage(txn, offset);
-          if (rows.isEmpty) throw StateError('El archivo está incompleto.');
+          final rows = await _rawPage(txn, offset, includeRemoved: true);
+          if (rows.isEmpty) break;
           receiver.send([for (final row in rows) row['raw'] as String]);
           if (!await responses.moveNext() || responses.current is! List) {
             throw StateError('No se pudo construir el índice.');
@@ -257,10 +280,10 @@ class SqliteGameArchive {
           }
           if (pending > 0) await batch.commit(noResult: true);
           offset = (rows.last['ordinal'] as int) + 1;
-          onProgress?.call(offset / count);
+          onProgress?.call((offset - start) / (end - start));
         }
         checkCancellation();
-        await txn.update('info', {'positions_ready': 1, 'skipped': skipped}, where: 'id = 1');
+        await txn.update('info', {'positions_ready': 1, 'indexed_until': end, 'skipped': skipped}, where: 'id = 1');
       } finally {
         worker?.kill(priority: Isolate.immediate);
         port.close();
@@ -276,10 +299,11 @@ class SqliteGameArchive {
       final info = await _info(txn);
       if (info['positions_ready'] != 1) throw StateError('La base no tiene índice de posiciones.');
       final continuations = await txn.rawQuery('SELECT san, COUNT(*) AS n FROM occurrences '
+          'JOIN games ON games.ordinal = occurrences.game AND games.removed = 0 '
           'WHERE position = ? AND san != \'\' GROUP BY san', [key]);
       final totals = await txn.rawQuery('''SELECT games.position_result AS result, COUNT(*) AS n
         FROM (SELECT DISTINCT game FROM occurrences WHERE position = ?) match_games
-        JOIN games ON games.ordinal = match_games.game GROUP BY games.position_result''', [key]);
+        JOIN games ON games.ordinal = match_games.game AND games.removed = 0 GROUP BY games.position_result''', [key]);
       final results = <String, int>{'1-0': 0, '0-1': 0, '1/2-1/2': 0, '*': 0};
       var count = 0;
       for (final row in totals) {
@@ -289,7 +313,9 @@ class SqliteGameArchive {
         results[bucket] = results[bucket]! + n;
         count += n;
       }
-      return {'matchCount': count, 'results': results, 'skipped': info['skipped'] as int,
+      final skipped = Sqflite.firstIntValue(await txn.rawQuery(
+        'SELECT COUNT(*) FROM games WHERE removed = 0 AND position_error = 1')) ?? 0;
+      return {'matchCount': count, 'results': results, 'skipped': skipped,
         'continuations': {for (final row in continuations) row['san'] as String: row['n'] as int}};
     }, exclusive: false);
   }

@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import '../../models/pgn_database.dart';
 import '../../services/database_store.dart';
 import '../../services/profile_games_client.dart';
 import '../library/library_overview.dart';
@@ -22,7 +21,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   late final _client = widget.client ?? ProfileGamesClient();
   late final _store = widget.store ?? DatabaseStore();
   final _messages = <String, String>{};
-  final _downloaded = <PgnDatabase>[];
+  final _downloaded = <RecentDatabase>[];
   bool _loading = true;
   bool _busy = false;
   String? _error;
@@ -108,11 +107,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
           setState(() => _messages[provider] = 'No se encontraron partidas públicas.');
           continue;
         }
-        final database = await _store.importPgnText('${provider == 'Lichess' ? 'lichess' : 'chesscom'}_$username', source);
+        final database = await _store.importWorkspaceText('${provider == 'Lichess' ? 'lichess' : 'chesscom'}_$username', source);
         if (!mounted) return;
         setState(() {
           _downloaded.add(database);
-          _messages[provider] = '${database.games.length} partidas guardadas en ${database.name}.';
+          _messages[provider] = '${database.gameCount ?? 0} partidas guardadas en ${database.name}.';
         });
       } on ProfileDownloadException catch (error) {
         if (!mounted) return;
@@ -150,7 +149,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     if (!mounted || account == null) return;
     setState(() { _busy = true; _error = null; });
     try {
-      final choices = await _store.recentSummaries();
+      final choices = await _store.workspaceCatalog();
       if (!mounted) return;
       if (choices.isEmpty) {
         setState(() => _error = 'Primero descarga o abre una base del servicio.');
@@ -163,7 +162,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
       ));
       if (!mounted || choice == null) return;
       setState(() => _messages[account.$1] = 'Descargando partidas para comparar…');
-      final database = await _store.openRecent(choice);
       final source = account.$1 == 'Lichess' ? await _client.lichess(account.$2) :
         await _client.chessCom(account.$2, onProgress: (done, total) {
           if (mounted) setState(() => _messages[account.$1] = 'Descargando archivos mensuales: $done / $total');
@@ -172,13 +170,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
         if (mounted) setState(() => _messages[account.$1] = 'No se encontraron partidas públicas.');
         return;
       }
-      final (updated, count) = await _store.syncProfileGames(database, source,
+      final count = await _store.syncWorkspace(choice, source,
         provider: account.$1 == 'Lichess' ? 'lichess' : 'chesscom');
       if (!mounted) return;
       setState(() {
-        _downloaded.removeWhere((item) => item.path == updated.path);
-        _downloaded.add(updated);
-        _messages[account.$1] = '$count partidas nuevas añadidas a ${updated.name}.';
+        _downloaded.removeWhere((item) => item.path == choice.path);
+        _downloaded.add(choice);
+        _messages[account.$1] = '$count partidas nuevas añadidas a ${choice.name}.';
       });
     } on FormatException {
       if (mounted) setState(() => _error = 'No se sincronizó: la base o la descarga contiene partidas sin identificador reconocible del servicio.');
@@ -226,7 +224,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
       for (final entry in _messages.entries) Semantics(liveRegion: true,
         child: Padding(padding: const EdgeInsets.only(top: 8), child: Text('${entry.key}: ${entry.value}'))),
       for (final database in _downloaded) ListTile(
-        title: Text(database.name), subtitle: Text('${database.games.length} partidas'),
+        title: Text(database.name), subtitle: database.gameCount == null ? null : Text('${database.gameCount} partidas'),
         trailing: TextButton(onPressed: _busy ? null : () => Navigator.pop(context, database), child: const Text('Abrir')),
       ),
     ])))),

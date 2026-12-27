@@ -15,6 +15,7 @@ import 'features/library/library_overview.dart';
 import 'features/library/game_list_widgets.dart';
 import 'features/library/saved_filters_screen.dart';
 import 'features/library/trash_screen.dart';
+import 'features/library/workspace_home.dart';
 import 'features/settings/settings_screen.dart';
 import 'features/profile/profile_screen.dart';
 import 'models/pgn_database.dart';
@@ -66,7 +67,7 @@ class _ChadAppState extends State<ChadApp> {
     child: AnimatedBuilder(animation: _settings, builder: (context, _) => MaterialApp(
       title: 'CHAD', debugShowCheckedModeBanner: false,
       theme: AppTheme.light(_settings.accent), darkTheme: AppTheme.dark(_settings.accent), themeMode: _settings.themeMode,
-      home: ChadHomePage(repertoireLoader: widget.repertoireLoader, databaseStore: widget.databaseStore),
+      home: WorkspaceHome(store: widget.databaseStore),
     )),
   );
 }
@@ -230,11 +231,9 @@ class _ChadHomePageState extends State<ChadHomePage> {
   }
 
   Future<void> _openProfile() async {
-    final database = await Navigator.of(context).push<PgnDatabase>(
+    await Navigator.of(context).push<RecentDatabase>(
       MaterialPageRoute(builder: (_) => const ProfileScreen()));
-    if (!mounted) return;
-    await _refreshRecent();
-    if (mounted && database != null) _open(database);
+    if (mounted) await _refreshRecent();
   }
 
   @override
@@ -332,11 +331,7 @@ class _ChadHomePageState extends State<ChadHomePage> {
           _positionFilter = fen;
           _showDatabase = _tabs.isNotEmpty;
           _section = 0;
-        }), onSaved: (database) {
-          final index = _tabs.indexWhere((tab) => tab.path == database.path);
-          if (index >= 0) setState(() => _tabs[index] = database);
-          _refreshRecent();
-        }),
+        }), onWorkspaceSaved: (_) { _refreshRecent(); }),
         SettingsScreen(onOpenProfile: _openProfile),
       ])),
       ])),

@@ -27,9 +27,10 @@ class _FakeClient extends ProfileGamesClient {
 class _FakeStore extends DatabaseStore {
   final names = <String>[];
   @override
-  Future<PgnDatabase> importPgnText(String requestedName, String source) async {
+  Future<RecentDatabase> importWorkspaceText(String requestedName, String source) async {
     names.add(requestedName);
-    return PgnDatabase(name: '$requestedName.pgn', path: '/$requestedName.pgn', games: PgnGame.parseAll(source));
+    return RecentDatabase(name: requestedName, path: '/$requestedName.chad',
+      isNative: true, gameCount: PgnGame.parseAll(source).length);
   }
 }
 
@@ -64,10 +65,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(client.calls, ['lichess:Alice', 'chess:Bob']);
     expect(store.names, ['lichess_Alice', 'chesscom_Bob']);
-    expect(find.text('lichess_Alice.pgn'), findsOneWidget);
-    await tester.scrollUntilVisible(find.text('chesscom_Bob.pgn'), 200,
+    expect(find.text('lichess_Alice'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('chesscom_Bob'), 200,
       scrollable: find.descendant(of: find.byType(ListView), matching: find.byType(Scrollable)).first);
-    expect(find.text('chesscom_Bob.pgn'), findsOneWidget);
+    expect(find.text('chesscom_Bob'), findsOneWidget);
   });
 
   testWidgets('un fallo de una plataforma no impide descargar la otra', (tester) async {

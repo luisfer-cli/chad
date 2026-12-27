@@ -50,6 +50,57 @@ void main() {
     expect(await original.readAsString(), source);
   });
 
+  test('copia, combina y mueve entre bases conservando identificadores de las partidas restantes', () async {
+    final dir = await Directory.systemTemp.createTemp('chad_transfer_');
+    addTearDown(() => dir.delete(recursive: true));
+    final store = DatabaseStore(documentsDirectory: () async => dir, sqliteFactory: databaseFactoryFfi);
+    final source = await store.newWorkspace('Origen', games: PgnGame.parseAll('$_first\n\n$_second'));
+    final target = await store.newWorkspace('Destino', games: PgnGame.parseAll(_second));
+    final a = store.openArchive(source), b = store.openArchive(target);
+    addTearDown(a.close);
+    addTearDown(b.close);
+    final fen = chess.Chess.initial.fen;
+    await b.ensurePositions();
+    expect(await a.transferTo(b, skipDuplicates: true), 1);
+    expect(await a.count(), 2);
+    expect(await b.count(), 2);
+    await b.ensurePositions();
+    expect((await b.explore(fen))['matchCount'], 2);
+    expect(await a.transferTo(b, ids: {0}, move: true), 1);
+    expect((await a.findGames()).single.index, 1);
+    expect((await b.findGames(from: 0)).map((game) => game.index), [1, 2]);
+    expect(await a.setGamesRemoved({1}, removed: true), {1});
+    expect(await a.count(), 0);
+    expect(await a.setGamesRemoved({1}, removed: false), {1});
+    expect((await a.findGames()).single.index, 1);
+  });
+
+  test('catálogo de jugadores incluye ambos colores y conserva las variantes al editar metadatos', () async {
+    final dir = await Directory.systemTemp.createTemp('chad_players_');
+    addTearDown(() => dir.delete(recursive: true));
+    final store = DatabaseStore(documentsDirectory: () async => dir, sqliteFactory: databaseFactoryFfi);
+    final games = PgnGame.parseAll('$_first\n\n${_second.replaceFirst('[White "李"]', '[White "李"]\n[Black "José"]')}');
+    final entry = await store.newWorkspace('Jugadores', games: games);
+    final archive = store.openArchive(entry);
+    addTearDown(archive.close);
+    expect(await archive.players(query: 'Jos'), [(name: 'José', games: 2)]);
+    expect((await archive.findGames(player: 'José')).map((game) => game.index), [0, 1]);
+    expect(await archive.normalizePlayer('José', 'José Pérez'), 2);
+    expect((await archive.findGames(player: 'José Pérez')).length, 2);
+    expect(await archive.tagGames({0}, 'Repertorio'), 1);
+    final edited = await archive.readGame(0);
+    expect(edited.tags['CHADTags'], 'Repertorio');
+    expect(edited.raw, contains('(1. e4 {nota}'));
+    final renamed = await store.renameWorkspace(entry, 'Consulta');
+    expect(renamed.path, entry.path);
+    expect((await store.workspaceCatalog()).single.name, 'Consulta');
+    await store.trashWorkspace(entry, removed: true);
+    expect(await store.workspaceCatalog(), isEmpty);
+    expect((await store.workspaceTrash()).single.path, entry.path);
+    await store.trashWorkspace(entry, removed: false);
+    expect((await store.workspaceCatalog()).single.path, entry.path);
+  });
+
   test('índice de posiciones persistente, cancelable y actualizado por partida', () async {
     final dir = await Directory.systemTemp.createTemp('chad_positions_');
     addTearDown(() => dir.delete(recursive: true));

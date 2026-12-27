@@ -7,6 +7,8 @@ import '../../models/pgn_database.dart';
 import '../../models/board_import.dart';
 import '../../services/database_store.dart';
 import '../../services/profile_games_client.dart';
+import '../../services/sqlite_game_archive.dart';
+import '../library/workspace_controls.dart';
 import '../analysis/game_review_screen.dart';
 import '../analysis/opening_explorer_screen.dart';
 import 'game_editor.dart';
@@ -14,8 +16,8 @@ import 'game_editor.dart';
 enum _ImportSource { clipboard, lichess, chessCom }
 
 class FreeBoardScreen extends StatefulWidget {
-  const FreeBoardScreen({this.onSaved, this.onSearchPosition, this.createProfileClient, super.key});
-  final ValueChanged<PgnDatabase>? onSaved;
+  const FreeBoardScreen({this.onWorkspaceSaved, this.onSearchPosition, this.createProfileClient, super.key});
+  final ValueChanged<RecentDatabase>? onWorkspaceSaved;
   final ValueChanged<String>? onSearchPosition;
   final ProfileGamesClient Function()? createProfileClient;
 
@@ -121,9 +123,10 @@ class _FreeBoardScreenState extends State<FreeBoardScreen> {
 
   Future<void> _saveGame() async {
     setState(() => _saving = true);
+    final messenger = ScaffoldMessenger.of(context);
     try {
       final store = DatabaseStore();
-      final recent = await store.recentSummaries();
+      final recent = await store.workspaceCatalog();
       if (!mounted) return;
       final choice = await showDialog<String>(context: context, builder: (context) => SimpleDialog(
         title: const Text('Guardar en una base'),
@@ -137,35 +140,31 @@ class _FreeBoardScreenState extends State<FreeBoardScreen> {
         ],
       ));
       if (!mounted || choice == null) return;
-      PgnDatabase database;
-      if (choice.isEmpty) {
-        final controller = TextEditingController(text: 'Partida libre');
-        final name = await showDialog<String>(context: context, builder: (context) => AlertDialog(
-          title: const Text('Nueva base PGN'),
-          content: TextField(controller: controller, decoration: const InputDecoration(labelText: 'Nombre de la base')),
-          actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancelar')),
-            FilledButton(onPressed: () => Navigator.pop(context, controller.text), child: const Text('Crear'))],
-        ));
-        controller.dispose();
-        if (!mounted || name == null || name.trim().isEmpty) return;
-        database = await store.createDatabase(name.trim());
-      } else {
-        database = await store.openRecent(recent.firstWhere((item) => item.path == choice));
-        if (!mounted) return;
-      }
       final today = DateTime.now().toIso8601String().substring(0, 10).replaceAll('-', '.');
       final savedMoves = _moves;
       final savedPgn = _importedPgn;
-      final updated = savedPgn != null ? await store.appendPgn(database, savedPgn) :
-        await store.addGame(database, white: 'Blancas', black: 'Negras',
-          event: 'Tablero libre', date: today, result: '*', moves: savedMoves);
-      widget.onSaved?.call(updated);
+      final raw = savedPgn ?? DatabaseStore.editedGamePgn(const PgnGame(tags: {}, moves: '', raw: ''),
+        white: 'Blancas', black: 'Negras', event: 'Tablero libre', date: today, result: '*', moves: savedMoves);
+      final games = PgnGame.parseAll(raw);
+      if (games.length != 1) throw const FormatException('Se esperaba una partida.');
+      final RecentDatabase database;
+      if (choice.isEmpty) {
+        final name = await showDialog<String>(context: context,
+          builder: (_) => const WorkspaceNameDialog(title: 'Nueva base', initial: 'Partida libre'));
+        if (!mounted || name == null) return;
+        database = await store.newWorkspace(name, games: games);
+      } else {
+        database = recent.firstWhere((item) => item.path == choice);
+        final archive = store.openArchive(database);
+        try { await archive.addGames(games); } finally { await archive.close(); }
+      }
       if (mounted) {
+        widget.onWorkspaceSaved?.call(database);
         if (_moves == savedMoves && _importedPgn == savedPgn) setState(() => _dirty = false);
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Partida guardada en ${updated.name}.')));
+        messenger.showSnackBar(SnackBar(content: Text('Partida guardada en ${database.name}.')));
       }
     } catch (_) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+      if (mounted) messenger.showSnackBar(const SnackBar(
         content: Text('No se pudo guardar la partida. Comprueba la base e inténtalo de nuevo.')));
     } finally {
       if (mounted) setState(() => _saving = false);

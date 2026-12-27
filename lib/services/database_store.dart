@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart' show compute;
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:path_provider/path_provider.dart';
 import 'package:path/path.dart' as path;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -11,6 +12,8 @@ import 'package:sqflite/sqflite.dart' show DatabaseFactory;
 import '../models/pgn_database.dart';
 import 'pgn_offset_index.dart';
 import 'sqlite_game_archive.dart';
+
+part 'workspace_database_store.dart';
 
 /// A recent database reference, without reading or parsing the PGN.
 class RecentDatabase {
@@ -58,6 +61,8 @@ class DatabaseStore {
   final DatabaseFactory? _sqliteFactory;
   static const _indexKey = 'recent_pgn_paths_v1';
   static const _nativeIndexKey = 'recent_chad_paths_v1';
+  static const _nativeNamesKey = 'chad_archive_names_v1';
+  static const _nativeTrashKey = 'chad_archive_trash_v1';
   static const _recentCountsKey = 'recent_pgn_counts_v1';
 
   Future<List<PgnGame>> _parse(String source) => compute(PgnGame.parseAll, source);
@@ -149,10 +154,13 @@ class DatabaseStore {
     }
     if (includeNative) {
       final native = <RecentDatabase>[];
+      final names = _decodeRecentCounts(prefs.getString(_nativeNamesKey));
+      final trash = (prefs.getStringList(_nativeTrashKey) ?? const <String>[]).toSet();
       for (final filename in prefs.getStringList(_nativeIndexKey) ?? const <String>[]) {
+        if (trash.contains(filename)) continue;
         final stat = await File(filename).stat();
         if (stat.type == FileSystemEntityType.file && stat.size > 0) {
-          native.add(RecentDatabase(name: path.basename(filename), path: filename,
+          native.add(RecentDatabase(name: names[filename] as String? ?? path.basenameWithoutExtension(filename), path: filename,
             sizeBytes: stat.size, isNative: true));
         }
       }
@@ -161,8 +169,17 @@ class DatabaseStore {
     return databases;
   }
 
+  SqliteGameArchive openArchive(RecentDatabase source) => SqliteGameArchive(source.path, factory: _sqliteFactory);
+
+  Future<RecentDatabase> importWorkspaceText(String name, String pgn) async {
+    final games = await _parse(pgn);
+    if (games.isEmpty) throw const FormatException('No se encontraron partidas.');
+    return this.newWorkspace(name, games: games);
+  }
+
   /// The PGN is the migration source, not a file the native editor modifies.
   Future<RecentDatabase> createNativeCopy(RecentDatabase source, {
+    bool scratchIndex = false,
     void Function(double)? onProgress,
     bool Function()? isCancelled,
   }) async {
@@ -177,7 +194,8 @@ class DatabaseStore {
     final staged = File(path.join(stage.path, 'archive.chad'));
     final archive = SqliteGameArchive(staged.path, factory: _sqliteFactory);
     final index = PgnOffsetIndex(factory: _sqliteFactory,
-      databasePath: _sqliteFactory == null ? null : path.join(parent.path, '.offsets.db'));
+      databasePath: scratchIndex ? path.join(stage.path, 'offsets.db') :
+        _sqliteFactory == null ? null : path.join(parent.path, '.offsets.db'));
     File? destination;
     var published = false;
     try {
@@ -202,7 +220,7 @@ class DatabaseStore {
       if (count != total) throw StateError('El PGN cambió durante la conversión.');
       // Close SQLite before moving the database out of its staging directory.
       await archive.close();
-      final stem = path.basenameWithoutExtension(source.path);
+      final stem = path.basenameWithoutExtension(source.name).replaceAll(RegExp(r'[/\\\x00-\x1f]'), '_');
       for (var copy = 0; ; copy++) {
         checkCancelled();
         final name = copy == 0 ? stem : '${stem}_$copy';
@@ -220,7 +238,7 @@ class DatabaseStore {
       await staged.rename(targetPath);
       await _remember(targetPath, key: _nativeIndexKey);
       published = true;
-      return RecentDatabase(name: path.basename(targetPath), path: targetPath,
+      return RecentDatabase(name: path.basenameWithoutExtension(targetPath), path: targetPath,
         isNative: true, gameCount: count);
     } finally {
       try {
@@ -479,18 +497,7 @@ class DatabaseStore {
     return (PgnDatabase(name: database.name, path: database.path, games: games), backup);
   }
 
-  /// Appends previously unseen provider game IDs without changing local games.
-  /// Rejects unknown IDs instead of guessing whether a game is a duplicate.
-  Future<(PgnDatabase, int)> syncProfileGames(PgnDatabase database, String source, {required String provider}) async {
-    if (provider != 'lichess' && provider != 'chesscom') throw const FormatException('Servicio desconocido.');
-    final content = source.trim();
-    if (content.isEmpty || !RegExp(r'^\[Event\s+"').hasMatch(content)) {
-      throw const FormatException('PGN no reconocido.');
-    }
-    final incoming = await _parse(content);
-    if (incoming.isEmpty) throw const FormatException('No hay partidas.');
-    final original = await _validatedSource(database);
-    String? gameId(PgnGame game) {
+  static String? _providerGameId(PgnGame game, String provider) {
       for (final tag in ['Site', 'Link']) {
         final uri = Uri.tryParse(game.tags[tag] ?? '');
         if (uri == null || uri.scheme != 'https' || uri.hasPort || uri.userInfo.isNotEmpty) continue;
@@ -504,17 +511,29 @@ class DatabaseStore {
           if (match != null) return '${match.group(1)}/${match.group(2)}';
         }
       }
-      return null;
+    return null;
+  }
+
+  /// Appends previously unseen provider game IDs without changing local games.
+  /// Rejects unknown IDs instead of guessing whether a game is a duplicate.
+  Future<(PgnDatabase, int)> syncProfileGames(PgnDatabase database, String source, {required String provider}) async {
+    if (provider != 'lichess' && provider != 'chesscom') throw const FormatException('Servicio desconocido.');
+    final content = source.trim();
+    if (content.isEmpty || !RegExp(r'^\[Event\s+"').hasMatch(content)) {
+      throw const FormatException('PGN no reconocido.');
     }
+    final incoming = await _parse(content);
+    if (incoming.isEmpty) throw const FormatException('No hay partidas.');
+    final original = await _validatedSource(database);
     final ids = <String>{};
     for (final game in database.games) {
-      final id = gameId(game);
+      final id = _providerGameId(game, provider);
       if (id == null) throw const FormatException('La base contiene partidas sin identificador del servicio.');
       ids.add(id);
     }
     final added = <String>[];
     for (final game in incoming) {
-      final id = gameId(game);
+      final id = _providerGameId(game, provider);
       if (id == null) throw const FormatException('La descarga contiene partidas sin identificador del servicio.');
       if (ids.add(id)) added.add(game.raw);
     }
