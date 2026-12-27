@@ -219,7 +219,7 @@ class DatabaseStore {
           // Avoid overwriting another archive.
         }
       }
-      final targetPath = destination!.path;
+      final targetPath = destination.path;
       checkCancelled();
       await staged.rename(targetPath);
       published = true;
@@ -917,7 +917,7 @@ class DatabaseStore {
         }
       }
       if (cancelled()) return null;
-      final target = await pending.rename(destination!.path);
+      final target = await pending.rename(destination.path);
       if (cancelled()) return null;
       await _remember(target.path);
       registered = true;

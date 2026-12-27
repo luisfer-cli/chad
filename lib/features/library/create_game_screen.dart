@@ -142,8 +142,8 @@ class _CreateGameScreenState extends State<CreateGameScreen> {
           ]),
         ),
         ListView(padding: const EdgeInsets.all(8), children: [
-          if (_saveFailed) const Semantics(liveRegion: true,
-            child: Text('No se pudo guardar. Tu borrador sigue abierto; vuelve a intentarlo.')),
+          if (_saveFailed) Semantics(liveRegion: true,
+            child: const Text('No se pudo guardar. Tu borrador sigue abierto; vuelve a intentarlo.')),
           if (_saving) const LinearProgressIndicator(semanticsLabel: 'Guardando partida'),
           Card(child: Padding(padding: const EdgeInsets.all(8), child: GameEditor(
             initialPgn: widget.game?.raw,
