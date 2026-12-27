@@ -318,15 +318,27 @@ class SqliteGameArchive {
     }, exclusive: false);
   }
 
-  Future<Map<String, Object>> explore(String fen) async {
+  Future<Map<String, Object>> explore(String fen) => _explore(fen);
+
+  /// Aggregate the same results and filters used by the archive's game list.
+  /// The counts cover every matching game, not just the current page.
+  Future<Map<String, Object>> positionReference(String fen, {String? player, String? result}) =>
+    _explore(fen, player: player, result: result, useHeaderResult: true);
+
+  Future<Map<String, Object>> _explore(String fen, {String? player, String? result,
+      bool useHeaderResult = false}) async {
     final db = await _db;
     final key = positionKey(fen);
+    final filters = _gameFilters(player, result);
+    final active = ['games.removed = 0', ...filters.conditions].join(' AND ');
+    final resultField = useHeaderResult ? 'games.result' : 'games.position_result';
+    final args = [key, ...filters.args];
     return db.transaction((txn) async {
       final info = await _info(txn);
       if (info['positions_ready'] != 1) throw StateError('La base no tiene índice de posiciones.');
-      final continuations = await txn.rawQuery('''SELECT san, games.position_result AS result, COUNT(*) AS n
-        FROM occurrences JOIN games ON games.ordinal = occurrences.game AND games.removed = 0
-        WHERE position = ? AND san != '' GROUP BY san, games.position_result''', [key]);
+      final continuations = await txn.rawQuery('''SELECT san, $resultField AS result, COUNT(*) AS n
+        FROM occurrences JOIN games ON games.ordinal = occurrences.game
+        WHERE position = ? AND san != '' AND $active GROUP BY san, $resultField''', args);
       final moveCounts = <String, int>{};
       final moveResults = <String, Map<String, int>>{};
       for (final row in continuations) {
@@ -337,9 +349,9 @@ class SqliteGameArchive {
         buckets[result] = buckets[result]! + n;
         moveCounts[san] = (moveCounts[san] ?? 0) + n;
       }
-      final totals = await txn.rawQuery('''SELECT games.position_result AS result, COUNT(*) AS n
+      final totals = await txn.rawQuery('''SELECT $resultField AS result, COUNT(*) AS n
         FROM (SELECT DISTINCT game FROM occurrences WHERE position = ?) match_games
-        JOIN games ON games.ordinal = match_games.game AND games.removed = 0 GROUP BY games.position_result''', [key]);
+        JOIN games ON games.ordinal = match_games.game WHERE $active GROUP BY $resultField''', args);
       final results = _resultBuckets();
       var count = 0;
       for (final row in totals) {
@@ -349,7 +361,7 @@ class SqliteGameArchive {
         count += n;
       }
       final skipped = Sqflite.firstIntValue(await txn.rawQuery(
-        'SELECT COUNT(*) FROM games WHERE removed = 0 AND position_error = 1')) ?? 0;
+        'SELECT COUNT(*) FROM games WHERE $active AND position_error = 1', filters.args)) ?? 0;
       return {'matchCount': count, 'results': results, 'skipped': skipped,
         'continuations': moveCounts, 'continuationResults': moveResults};
     }, exclusive: false);

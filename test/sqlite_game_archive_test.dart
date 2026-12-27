@@ -153,6 +153,15 @@ void main() {
       'Nf3': {'1-0': 1, '0-1': 0, '1/2-1/2': 0, '*': 0},
       'd4': {'1-0': 0, '0-1': 1, '1/2-1/2': 0, '*': 0},
     });
+    expect((await archive.findGames(fen: start, limit: 1)).single.index, 0);
+    expect((await archive.findGames(fen: start, from: 0, limit: 1)).single.index, 1);
+    expect((await archive.findGames(fen: start, from: 1, reverse: true, limit: 1)).single.index, 0);
+    expect((await archive.findGames(fen: start, player: 'José', result: '1-0')).single.index, 0);
+    final matching = await archive.positionReference(start, player: 'José', result: '1-0');
+    expect(matching['matchCount'], 1);
+    expect(matching['results'], {'1-0': 1, '0-1': 0, '1/2-1/2': 0, '*': 0});
+    expect(matching['continuations'], {'e4': 1, 'Nf3': 1});
+    expect((await archive.positionReference(start, player: 'José', result: '0-1'))['matchCount'], 0);
     expect((await archive.continuationGames(start, 'e4', limit: 1)).single.index, 0);
     expect(await archive.continuationGames(start, 'e4', after: 0), isEmpty);
     await archive.setGamesRemoved({0}, removed: true);

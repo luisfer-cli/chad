@@ -84,7 +84,7 @@ void main() {
     await tester.pump();
     expect(scroll.offset, greaterThan(0));
     expect(tester.getTopLeft(eco), origin);
-    expect(tester.widget<Text>(eco).data, matches(r'^ECO (—|[A-E]\d{2})$'));
+    expect(tester.widget<Text>(eco).data, matches(r'^(—|[A-E]\d{2} · .+)$'));
     await tester.tap(find.byTooltip('Ir al inicio'));
     await tester.pump();
     await tester.pump();

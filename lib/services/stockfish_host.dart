@@ -1,27 +1,38 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:stockfish_chess_engine/stockfish_chess_engine.dart';
 import 'package:stockfish_chess_engine/stockfish_chess_engine_state.dart';
 
 /// The plugin wraps one native process. Do not open another wrapper until the
 /// previous process has actually acknowledged quit (not merely lost its UI).
 abstract final class StockfishHost {
-  static Future<void>? _closing;
+  static Stockfish? _active;
+  static Completer<void>? _released;
+  static bool _closing = false;
+  static final _fullGameActive = ValueNotifier(false);
+  static ValueListenable<bool> get fullGameActive => _fullGameActive;
+  static void setFullGameActive(bool value) => _fullGameActive.value = value;
 
   static Future<Stockfish?> open(bool Function() wanted) async {
-    while (true) {
-      final shutdown = _closing;
-      if (shutdown == null) break;
-      await shutdown;
+    while (wanted()) {
+      final released = _released;
+      if (released != null) {
+        await released.future;
+        continue;
+      }
+      final engine = Stockfish();
+      _released = Completer<void>();
+      _active = engine;
+      return engine;
     }
-    return wanted() ? Stockfish() : null;
+    return null;
   }
 
   static void close(Stockfish engine) {
-    if (engine.state.value == StockfishState.disposed) return;
-    final done = Completer<void>();
-    final pending = done.future;
-    _closing = pending;
+    if (!identical(engine, _active) || _closing) return;
+    final done = _released!;
+    _closing = true;
     var quitSent = false;
     var finishing = false;
     late final Timer watchdog;
@@ -37,7 +48,9 @@ abstract final class StockfishHost {
         try { if (dispose) engine.dispose(); }
         catch (_) { /* The native process may have already exited. */ }
         finally {
-          if (identical(_closing, pending)) _closing = null;
+          _active = null;
+          _released = null;
+          _closing = false;
           done.complete();
         }
       });

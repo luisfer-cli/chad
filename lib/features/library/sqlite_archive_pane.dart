@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:dartchess/dartchess.dart' as chess;
 import 'package:flutter/material.dart';
 
 import '../../models/pgn_database.dart';
@@ -8,6 +9,8 @@ import '../../services/pgn_offset_index.dart';
 import '../../services/sqlite_game_archive.dart';
 import '../analysis/game_review_screen.dart';
 import '../analysis/opening_explorer_screen.dart';
+import '../analysis/opening_reference_results.dart';
+import 'archive_position_panel.dart';
 import 'create_game_screen.dart';
 import 'workspace_controls.dart';
 
@@ -38,6 +41,7 @@ class _Loaded<T> extends _Load<T> { const _Loaded(this.data); final T data; }
 
 typedef _BrowserPage = ({List<IndexedGameSummary> games, int first, bool previous, bool next,
   int? cursor, bool reverse});
+typedef _ReviewEntry = ({int id, PgnGame game, int? previous, int? next});
 
 class _SqliteArchivePaneState extends State<SqliteArchivePane> {
   static const _size = 50;
@@ -45,19 +49,27 @@ class _SqliteArchivePaneState extends State<SqliteArchivePane> {
   _Load<_BrowserPage> _state = const _Loading();
   final _selection = <int>{};
   String? _player, _result, _fen;
+  final _trail = <chess.Position>[chess.Chess.initial];
+  int _positionIndex = 0;
+  bool _sideOpen = false;
+  OpeningReferenceResults? _reference;
+  Future<void>? _positionsBuild;
+  double? _positionProgress;
   int _request = 0, _running = 0;
   bool _selecting = false, _committing = false;
   String? _message;
   Set<int> _undo = {};
 
+  chess.Position get _boardPosition => _trail[_positionIndex];
+
   @override
-  void initState() { super.initState(); _fen = widget.position; unawaited(_load()); }
+  void initState() { super.initState(); _setExternalPosition(widget.position); unawaited(_load()); }
 
   @override
   void didUpdateWidget(covariant SqliteArchivePane oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.revision != widget.revision || oldWidget.position != widget.position) {
-      if (oldWidget.position != widget.position) _fen = widget.position;
+      if (oldWidget.position != widget.position) _setExternalPosition(widget.position);
       _selection.clear();
       _selecting = false;
       unawaited(_load());
@@ -74,22 +86,42 @@ class _SqliteArchivePaneState extends State<SqliteArchivePane> {
     if (--_running == 0 && !mounted) await _archive.close();
   }
 
-  Future<void> _load({int? from, bool reverse = false, int first = 1}) async {
+  Future<void> _ensurePositions() => _positionsBuild ??= _buildPositions();
+
+  Future<void> _buildPositions() async {
+    try {
+      await _archive.ensurePositions(isCancelled: () => !mounted, onProgress: (value) {
+        if (mounted && _fen != null && (_positionProgress == null || value >= _positionProgress! + .02)) {
+          setState(() => _positionProgress = value);
+        }
+      });
+    } finally { _positionsBuild = null; }
+  }
+
+  Future<void> _load({int? from, bool reverse = false, int first = 1, bool refreshReference = false}) async {
     final request = ++_request;
-    final fen = _fen;
-    setState(() => _state = const _Loading());
+    final fen = _fen, player = _player, result = _result;
+    final cached = from == null || refreshReference ? null : _reference;
+    setState(() { _state = const _Loading(); _reference = cached;
+      if (_positionsBuild == null) _positionProgress = null; });
     _running++;
     try {
-      if (fen != null) await _archive.ensurePositions(isCancelled: () => !mounted || request != _request);
+      if (fen != null) await _ensurePositions();
       if (!mounted || request != _request) return;
       final rows = await _archive.findGames(from: from, reverse: reverse,
-        player: _player, result: _result, fen: fen, limit: _size + 1);
+        player: player, result: result, fen: fen, limit: _size + 1);
+      if (!mounted || request != _request) return;
+      final reference = cached ?? (fen == null ? null : OpeningReferenceResults.fromArchive(
+        await _archive.positionReference(fen, player: player, result: result)));
       final more = rows.length > _size;
       final pageRows = rows.take(_size);
       if (!mounted || request != _request) return;
-      setState(() => _state = _Loaded((games: reverse ? pageRows.toList().reversed.toList() : pageRows.toList(),
-        first: first, previous: reverse ? more : from != null, next: reverse ? from != null : more,
-        cursor: from, reverse: reverse)));
+      setState(() {
+        _reference = reference;
+        _state = _Loaded((games: reverse ? pageRows.toList().reversed.toList() : pageRows.toList(),
+          first: first, previous: reverse ? more : from != null, next: reverse ? from != null : more,
+          cursor: from, reverse: reverse));
+      });
     } catch (_) {
       if (mounted && request == _request) setState(() => _state = const _LoadError());
     } finally { await _finish(); }
@@ -107,6 +139,53 @@ class _SqliteArchivePaneState extends State<SqliteArchivePane> {
     }
   }
 
+  void _setExternalPosition(String? fen) {
+    chess.Position position = chess.Chess.initial;
+    if (fen != null) {
+      try { position = chess.PgnGame.startingPosition({'SetUp': '1', 'FEN': fen}); }
+      catch (_) { fen = null; }
+    }
+    _trail..clear()..add(position);
+    _positionIndex = 0;
+    _fen = fen;
+  }
+
+  void _updatePositionFilter(String? fen) {
+    setState(() { _fen = fen; _selection.clear(); _selecting = false; });
+    unawaited(_load());
+  }
+
+  void _movePosition(chess.Move move) {
+    if (!_boardPosition.isLegal(move)) return;
+    final next = _boardPosition.play(move);
+    _trail..removeRange(_positionIndex + 1, _trail.length)..add(next);
+    _positionIndex++;
+    _updatePositionFilter(next.fen);
+  }
+
+  void _playContinuation(String san) {
+    final move = _boardPosition.parseSan(san);
+    if (move != null) _movePosition(move);
+  }
+
+  void _stepPosition(int step) {
+    _positionIndex += step;
+    _updatePositionFilter(_boardPosition.fen);
+  }
+
+  void _resetPosition() {
+    _trail..clear()..add(chess.Chess.initial);
+    _positionIndex = 0;
+    _updatePositionFilter(_boardPosition.fen);
+  }
+
+  void _showPositions(ScaffoldState scaffold, bool wide) {
+    if (wide && _sideOpen) { setState(() => _sideOpen = false); return; }
+    if (_fen == null) _updatePositionFilter(_boardPosition.fen);
+    if (wide) { setState(() => _sideOpen = true); }
+    else { scaffold.openEndDrawer(); }
+  }
+
   void _switchSelect() => setState(() { _selecting = !_selecting; _selection.clear(); });
   void _toggle(int id) => setState(() {
     _selecting = true;
@@ -114,25 +193,40 @@ class _SqliteArchivePaneState extends State<SqliteArchivePane> {
   });
 
   Future<void> _openGame(int id) => _commit(() async {
-    final game = await _archive.readGame(id);
-    if (!mounted) return;
-    final page = switch (_state) { _Loaded<_BrowserPage>(:final data) => data, _ => null };
-    var expected = game.raw;
+    final navigator = Navigator.of(context);
+    final fen = _fen, player = _player, result = _result;
+    final expected = <int, String>{};
     var changed = false;
-    await Navigator.of(context).push(MaterialPageRoute(builder: (_) => GameReviewScreen(
-      game: game, initialFen: _fen, noteIdentity: '${widget.database.path}:$id',
-      onReference: (position) {
-        Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) => OpeningExplorerScreen(
-          initialPosition: position, store: widget.store, initialReference: widget.database)));
-      },
-      onSavePgn: (raw) async {
-        final replacement = PgnGame.parseAll(raw).single.raw;
-        await _archive.updateGame(id, expectedRaw: expected, replacement: replacement);
-        expected = replacement;
-        changed = true;
-      },
+
+    Future<_ReviewEntry> load(int id) async {
+      _running++;
+      try {
+        final game = await _archive.readGame(id);
+        expected[id] = game.raw;
+        final previous = await _archive.findGames(from: id, reverse: true,
+          player: player, result: result, fen: fen, limit: 1);
+        final next = await _archive.findGames(from: id, player: player, result: result, fen: fen, limit: 1);
+        return (id: id, game: game, previous: previous.firstOrNull?.index, next: next.firstOrNull?.index);
+      } finally { await _finish(); }
+    }
+
+    final first = await load(id);
+    if (!mounted) return;
+    await navigator.push<void>(MaterialPageRoute(builder: (routeContext) => _ArchiveReviewSession(
+      first: first, load: load,
+      review: (entry, previous, next) => GameReviewScreen(key: ValueKey(entry.id), game: entry.game,
+        initialFen: fen, noteIdentity: '${widget.database.path}:${entry.id}',
+        onPreviousGame: previous, onNextGame: next,
+        onReference: (position) => OpeningExplorerScreen.show(routeContext,
+          initialPosition: position, store: widget.store, initialReference: widget.database),
+        onSavePgn: (raw) async {
+          final replacement = PgnGame.parseAll(raw).single.raw;
+          await _archive.updateGame(entry.id, expectedRaw: expected[entry.id]!, replacement: replacement);
+          expected[entry.id] = replacement;
+          changed = true;
+        }),
     )));
-    if (mounted && changed) await _load(from: page?.cursor, reverse: page?.reverse ?? false, first: page?.first ?? 1);
+    if (mounted && changed) await _load();
   });
 
   Future<void> _edit() => _commit(() async {
@@ -176,13 +270,31 @@ class _SqliteArchivePaneState extends State<SqliteArchivePane> {
   });
 
   Future<void> _stats() => _commit(() async {
-    final counts = await _archive.resultCounts(player: _player);
+    final fen = _fen, player = _player, result = _result;
+    ReferenceOutcomes outcomes;
+    if (fen == null) {
+      final counts = await _archive.resultCounts(player: player, result: result);
+      final unknown = counts.entries.where((entry) => !const {'1-0', '1/2-1/2', '0-1'}.contains(entry.key))
+        .fold(0, (sum, entry) => sum + entry.value);
+      outcomes = ReferenceOutcomes({...counts, '*': unknown});
+    } else {
+      final cached = _reference;
+      if (cached != null) { outcomes = cached.outcomes; }
+      else {
+        await _ensurePositions();
+        final stats = await _archive.positionReference(fen, player: player, result: result);
+        outcomes = ReferenceOutcomes(stats['results'] as Map<String, int>);
+      }
+    }
     if (!mounted) return;
     await showDialog<void>(context: context, builder: (context) => AlertDialog(
-      title: Text(_player == null ? 'Resultados' : 'Resultados · $_player'), scrollable: true,
-      content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start,
-        children: [for (final (label, value) in [('Ganan blancas', '1-0'), ('Tablas', '1/2-1/2'),
-          ('Ganan negras', '0-1'), ('Sin resultado', '*')]) Text('$label: ${counts[value] ?? 0}')]),
+      title: const Text('Resultados del listado'), scrollable: true,
+      content: SizedBox(width: 360, child: Column(mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('${outcomes.total} ${outcomes.total == 1 ? 'partida' : 'partidas'} con los filtros actuales'),
+          const SizedBox(height: 12),
+          ReferenceOutcomeBar(outcomes: outcomes),
+        ])),
       actions: [TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Cerrar'))]));
   });
 
@@ -237,7 +349,25 @@ class _SqliteArchivePaneState extends State<SqliteArchivePane> {
     final filtered = _player != null || _result != null || _fen != null;
     final loaded = _state is _Loaded<_BrowserPage>;
     final locked = _committing || widget.externalBusy;
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+    return LayoutBuilder(builder: (context, constraints) {
+      final wide = constraints.maxWidth >= 600;
+      final panelWidth = (constraints.maxWidth * .45).clamp(280.0, 384.0).toDouble();
+      final panel = Builder(builder: (context) => ArchivePositionPanel(
+        position: _boardPosition, line: _trail.take(_positionIndex + 1).toList().reversed.toList(),
+        filtered: _fen != null, loading: _state is _Loading<_BrowserPage>,
+        failed: _state is _LoadError<_BrowserPage>, progress: _positionProgress, reference: _reference,
+        onClose: () { if (wide) { setState(() => _sideOpen = false); } else { Scaffold.of(context).closeEndDrawer(); } },
+        onMove: _movePosition, onPlay: _playContinuation, onRetry: _load,
+        onPrevious: _positionIndex > 0 ? () => _stepPosition(-1) : null,
+        onNext: _positionIndex < _trail.length - 1 ? () => _stepPosition(1) : null,
+        onReset: _boardPosition.fen == chess.Chess.initial.fen && _trail.length == 1 ? null : _resetPosition,
+        onToggleFilter: () => _updatePositionFilter(_fen == null ? _boardPosition.fen : null),
+      ));
+      return Scaffold(primary: false, endDrawerEnableOpenDrag: !locked,
+        onEndDrawerChanged: (open) { if (open && _fen == null) _updatePositionFilter(_boardPosition.fen); },
+        endDrawer: wide ? null : Drawer(width: (constraints.maxWidth * .92).clamp(0.0, 380.0).toDouble(), child: panel),
+        body: Builder(builder: (context) {
+          final list = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Padding(padding: const EdgeInsetsDirectional.fromSTEB(12, 0, 8, 0), child: Wrap(spacing: 4,
         crossAxisAlignment: WrapCrossAlignment.center, children: [
           if (!_selecting) ...[
@@ -251,7 +381,9 @@ class _SqliteArchivePaneState extends State<SqliteArchivePane> {
                 PopupMenuItem(value: '0-1', child: Text('Ganan negras')),
                 PopupMenuItem(value: '1/2-1/2', child: Text('Tablas')),
                 PopupMenuItem(value: '*', child: Text('Sin resultado'))]),
-            WorkspaceIcon('Estadísticas', Icons.bar_chart_outlined, _committing ? null : _stats),
+            WorkspaceIcon('Estadísticas', Icons.bar_chart_outlined, locked ? null : _stats),
+            WorkspaceIcon(wide && _sideOpen ? 'Ocultar tablero lateral' : 'Abrir tablero lateral',
+              Icons.view_sidebar_outlined, locked ? null : () => _showPositions(Scaffold.of(context), wide)),
             WorkspaceIcon('Seleccionar partidas', Icons.checklist_outlined, !loaded || _committing ? null : _switchSelect),
             WorkspaceIcon('Gestionar base', Icons.more_horiz, _committing ? null : widget.onArchiveMenu),
           ] else ...[
@@ -299,8 +431,54 @@ class _SqliteArchivePaneState extends State<SqliteArchivePane> {
           ],
           WorkspaceIcon('Partidas retiradas', Icons.restore_from_trash_outlined, _committing ? null : _removed),
         ]),
-    ]);
+          ]);
+          return Row(children: [
+            Expanded(child: list),
+            if (wide && _sideOpen) ...[
+              const VerticalDivider(width: 1),
+              SizedBox(width: panelWidth, child: panel),
+            ],
+          ]);
+        }));
+    });
   }
+}
+
+class _ArchiveReviewSession extends StatefulWidget {
+  const _ArchiveReviewSession({required this.first, required this.load, required this.review});
+  final _ReviewEntry first;
+  final Future<_ReviewEntry> Function(int) load;
+  final Widget Function(_ReviewEntry entry, VoidCallback? previous, VoidCallback? next) review;
+
+  @override
+  State<_ArchiveReviewSession> createState() => _ArchiveReviewSessionState();
+}
+
+class _ArchiveReviewSessionState extends State<_ArchiveReviewSession> {
+  late _ReviewEntry _entry = widget.first;
+  bool _loading = false;
+
+  Future<void> _go(int id) async {
+    if (_loading) return;
+    final messenger = ScaffoldMessenger.of(context);
+    setState(() => _loading = true);
+    try {
+      final entry = await widget.load(id);
+      if (mounted) setState(() => _entry = entry);
+    } catch (_) {
+      if (mounted) messenger.showSnackBar(const SnackBar(content: Text('No se pudo abrir la partida.')));
+    } finally { if (mounted) setState(() => _loading = false); }
+  }
+
+  VoidCallback? _open(int? id) => id == null || _loading ? null : () => unawaited(_go(id));
+
+  @override
+  Widget build(BuildContext context) => Stack(fit: StackFit.expand, children: [
+    ExcludeFocus(excluding: _loading, child: IgnorePointer(ignoring: _loading,
+      child: widget.review(_entry, _open(_entry.previous), _open(_entry.next)))),
+    if (_loading) const Align(alignment: AlignmentDirectional.topCenter,
+      child: LinearProgressIndicator(semanticsLabel: 'Cargando partida')),
+  ]);
 }
 
 class _WorkspaceGames extends StatelessWidget {

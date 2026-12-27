@@ -201,8 +201,7 @@ class _FreeBoardScreenState extends State<FreeBoardScreen> {
             ],
           ),
           IconButton(tooltip: 'Referencia de aperturas',
-            onPressed: () => Navigator.of(context).push(MaterialPageRoute(
-              builder: (_) => OpeningExplorerScreen(initialPosition: _position))),
+            onPressed: () => OpeningExplorerScreen.show(context, initialPosition: _position),
             icon: const ExcludeSemantics(child: Icon(Icons.account_tree_outlined))),
           if (widget.onSearchPosition != null) IconButton(
             tooltip: 'Buscar posición en biblioteca',

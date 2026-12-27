@@ -154,10 +154,10 @@ class _GameReviewScreenState extends State<GameReviewScreen> {
     },
     child: Scaffold(
       appBar: AppBar(title: Text(_editable ? 'Partida' : 'Revisar partida'), actions: [
-        if (widget.gameCount != null) ...[
+        if (widget.gameCount != null || widget.onPreviousGame != null || widget.onNextGame != null) ...[
           WorkspaceIcon('Partida anterior', Icons.skip_previous, widget.onPreviousGame == null || _saving
             ? null : () => _leave(widget.onPreviousGame!)),
-          Center(child: Text('${widget.gameNumber}/${widget.gameCount}')),
+          if (widget.gameCount != null) Center(child: Text('${widget.gameNumber}/${widget.gameCount}')),
           WorkspaceIcon('Partida siguiente', Icons.skip_next, widget.onNextGame == null || _saving
             ? null : () => _leave(widget.onNextGame!)),
         ],

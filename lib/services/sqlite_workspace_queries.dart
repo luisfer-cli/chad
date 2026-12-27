@@ -16,30 +16,33 @@ Future<void> _upgradeWorkspace(Database db) async {
 
 typedef ArchivePlayer = ({String name, int games});
 
+({List<String> conditions, List<Object> args}) _gameFilters(String? player, String? result) => (
+  conditions: [if (player != null) '(games.white = ? COLLATE NOCASE OR games.black = ? COLLATE NOCASE)',
+    if (result != null) 'games.result = ?'],
+  args: [if (player != null) ...[player, player], if (result != null) result],
+);
+
 extension ArchiveWorkspace on SqliteGameArchive {
   Future<List<IndexedGameSummary>> _findGames({int? from, bool reverse = false,
       String? player, String? result, String? fen, int limit = 51}) async {
     if (limit < 1 || limit > 200) throw RangeError('Página inválida');
-    final where = ['removed = 0'];
-    final args = <Object>[];
+    final filters = _gameFilters(player, result);
+    final where = ['removed = 0', ...filters.conditions];
+    final args = <Object>[...filters.args];
+    final direction = reverse ? 'DESC' : 'ASC';
+    if (fen != null) { where.add('position = ?'); args.add(positionKey(fen)); }
     if (from != null) {
-      where.add('ordinal ${reverse ? '<' : '>'} ?');
+      where.add('${fen == null ? 'ordinal' : 'game'} ${reverse ? '<' : '>'} ?');
       args.add(from);
     }
-    if (player != null) {
-      where.add('(white = ? COLLATE NOCASE OR black = ? COLLATE NOCASE)');
-      args.addAll([player, player]);
-    }
-    if (result != null) {
-      where.add('result = ?');
-      args.add(result);
-    }
-    if (fen != null) {
-      where.add('ordinal IN (SELECT game FROM occurrences WHERE position = ? GROUP BY game)');
-      args.add(positionKey(fen));
-    }
-    final rows = await (await _db).query('games', columns: ['ordinal', 'white', 'black', 'event', 'result'],
-      where: where.join(' AND '), whereArgs: args, orderBy: 'ordinal ${reverse ? 'DESC' : 'ASC'}', limit: limit);
+    final db = await _db;
+    final condition = where.join(' AND ');
+    final rows = fen == null
+      ? await db.query('games', columns: ['ordinal', 'white', 'black', 'event', 'result'],
+          where: condition, whereArgs: args, orderBy: 'ordinal $direction', limit: limit)
+      : await db.rawQuery('''SELECT games.ordinal, games.white, games.black, games.event, games.result
+          FROM occurrences JOIN games ON games.ordinal = occurrences.game
+          WHERE $condition GROUP BY occurrences.game ORDER BY occurrences.game $direction LIMIT ?''', [...args, limit]);
     return [for (final row in rows) IndexedGameSummary(index: row['ordinal'] as int,
       white: row['white'] as String, black: row['black'] as String, event: row['event'] as String,
       result: row['result'] as String)];
@@ -59,10 +62,11 @@ extension ArchiveWorkspace on SqliteGameArchive {
     return [for (final row in rows) (name: row['name'] as String, games: row['games'] as int)];
   }
 
-  Future<Map<String, int>> resultCounts({String? player}) async {
-    final rows = await (await _db).rawQuery('SELECT result, COUNT(*) AS n FROM games WHERE removed = 0 '
-      '${player == null ? '' : 'AND (white = ? COLLATE NOCASE OR black = ? COLLATE NOCASE) '}'
-      'GROUP BY result', [if (player != null) ...[player, player]]);
+  Future<Map<String, int>> resultCounts({String? player, String? result}) async {
+    final filters = _gameFilters(player, result);
+    final where = ['removed = 0', ...filters.conditions].join(' AND ');
+    final rows = await (await _db).rawQuery('SELECT result, COUNT(*) AS n FROM games WHERE $where '
+      'GROUP BY result', filters.args);
     return {for (final row in rows) row['result'] as String: row['n'] as int};
   }
 

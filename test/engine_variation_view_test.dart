@@ -48,6 +48,24 @@ void main() {
     expect(find.byTooltip('Ampliar variante 2'), findsOneWidget);
   });
 
+  testWidgets('el botón de expansión no desplaza los controles al aparecer', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 640);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final line = ValueNotifier(const EngineLine(index: 1, san: ['e4', 'e5'], uci: ['e2e4']));
+    addTearDown(line.dispose);
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: ValueListenableBuilder(
+      valueListenable: line, builder: (context, value, child) => EngineVariationView(line: value, onUseLine: () {}),
+    ))));
+    final use = find.byTooltip('Añadir variante 1 al repertorio');
+    final original = tester.getRect(use);
+    line.value = EngineLine(index: 1, san: List.filled(30, 'e4'), uci: const ['e2e4']);
+    await tester.pump();
+    expect(find.byTooltip('Ampliar variante 1'), findsOneWidget);
+    expect(tester.getRect(use), original);
+  });
+
   testWidgets('una variante corta no necesita botón de expansión', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(390, 844);

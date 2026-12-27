@@ -12,10 +12,11 @@ import 'board_transition.dart';
 /// A single board shared by the editor, analysis board and game review.
 class ChessBoard extends StatefulWidget {
   const ChessBoard({required this.position, this.flipped = false, this.selected,
-    this.onSquare, this.shapes = const [], this.legalTargets = const {}, this.maxSide, super.key});
+    this.onSquare, this.shapes = const [], this.legalTargets = const {}, this.maxSide,
+    this.showCoordinates = true, super.key});
 
   final chess.Position position;
-  final bool flipped;
+  final bool flipped, showCoordinates;
   final int? selected;
   final ValueChanged<int>? onSquare;
   final List<chess.PgnCommentShape> shapes;
@@ -102,6 +103,7 @@ class _ChessBoardState extends State<ChessBoard> with SingleTickerProviderStateM
               final square = chess.Square(index);
               return _BoardSquare(
                 position: widget.position, square: square, row: row, col: col,
+                showCoordinates: widget.showCoordinates,
                 selected: widget.selected == index,
                 legalTarget: widget.legalTargets.contains(index),
                 hidePiece: movingDestinations.contains(square),
@@ -126,11 +128,12 @@ class _ChessBoardState extends State<ChessBoard> with SingleTickerProviderStateM
 
 class _BoardSquare extends StatelessWidget {
   const _BoardSquare({required this.position, required this.square, required this.row, required this.col,
-    required this.selected, required this.legalTarget, required this.hidePiece, this.onTap});
+    required this.selected, required this.legalTarget, required this.hidePiece,
+    required this.showCoordinates, this.onTap});
   final chess.Position position;
   final chess.Square square;
   final int row, col;
-  final bool selected, legalTarget, hidePiece;
+  final bool selected, legalTarget, hidePiece, showCoordinates;
   final VoidCallback? onTap;
 
   static const _names = <String, String>{
@@ -165,9 +168,9 @@ class _BoardSquare extends StatelessWidget {
           if (selected) const Positioned.fill(child: IgnorePointer(
             child: DecoratedBox(decoration: BoxDecoration(border: Border.fromBorderSide(
               BorderSide(color: BoardColors.selectionOutline, width: 3)))))),
-          if (col == 0) Positioned(top: 1, left: 2, child: ExcludeSemantics(child: Text('${square ~/ 8 + 1}',
+          if (showCoordinates && col == 0) Positioned(top: 1, left: 2, child: ExcludeSemantics(child: Text('${square ~/ 8 + 1}',
             style: const TextStyle(fontSize: 10, color: BoardColors.coordinateInk)))),
-          if (row == 7) Positioned(bottom: 0, right: 2, child: ExcludeSemantics(child: Text(square.name[0],
+          if (showCoordinates && row == 7) Positioned(bottom: 0, right: 2, child: ExcludeSemantics(child: Text(square.name[0],
             style: const TextStyle(fontSize: 10, color: BoardColors.coordinateInk)))),
         ]))),
       ),

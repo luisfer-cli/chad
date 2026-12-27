@@ -30,29 +30,32 @@ class _EngineVariationViewState extends State<EngineVariationView> {
       displayed = '${full.substring(0, boundary > 0 ? boundary : _previewLimit - 1)}…';
     }
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Wrap(spacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
-        if (line.evaluation != null) Semantics(label: 'Evaluación desde el turno actual: ${line.evaluation}',
-          child: ExcludeSemantics(child: DecoratedBox(
-            decoration: BoxDecoration(color: theme.colorScheme.secondaryContainer,
-              borderRadius: BorderRadius.circular(6)),
-            child: Padding(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-              child: Text(line.evaluation!, style: theme.textTheme.titleSmall)),
-          ))),
-        Semantics(label: 'Variante ${line.index}: ${line.san.first}',
-          child: ExcludeSemantics(child: Text(line.san.first, style: theme.textTheme.titleMedium))),
-        if (canExpand) Semantics(
-          expanded: _expanded,
+      Row(children: [
+        Expanded(child: Wrap(spacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          if (line.evaluation != null) Semantics(label: 'Evaluación desde el turno actual: ${line.evaluation}',
+            child: ExcludeSemantics(child: Material(color: theme.colorScheme.secondaryContainer,
+              shape: const StadiumBorder(), child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                child: Text(line.evaluation!, style: theme.textTheme.titleSmall),
+              )))),
+          Semantics(label: 'Variante ${line.index}: ${line.san.first}',
+            child: ExcludeSemantics(child: Text(line.san.first, style: theme.textTheme.titleMedium))),
+        ])),
+        // The slot stays in place as Stockfish extends or shortens its line.
+        SizedBox.square(dimension: 48, child: !canExpand ? null : Semantics(
+          button: true, expanded: _expanded,
           child: IconButton(
             tooltip: _expanded ? 'Reducir variante ${line.index}' : 'Ampliar variante ${line.index}',
             onPressed: () => setState(() => _expanded = !_expanded),
-            icon: Icon(_expanded ? Icons.remove_circle_outline : Icons.add_circle_outline),
+            iconSize: 16,
+            icon: ExcludeSemantics(child: Icon(_expanded ? Icons.expand_less : Icons.expand_more)),
           ),
-        ),
-        if (widget.onUseLine != null) IconButton(
+        )),
+        if (widget.onUseLine != null) SizedBox.square(dimension: 48, child: IconButton(
           tooltip: widget.useLineLabel ?? 'Añadir variante ${line.index} al repertorio',
           onPressed: widget.onUseLine,
-          icon: const Icon(Icons.playlist_add),
-        ),
+          icon: const ExcludeSemantics(child: Icon(Icons.playlist_add)),
+        )),
       ]),
       if (line.san.length > 1) ...[
         Text(displayed, style: theme.textTheme.bodySmall),

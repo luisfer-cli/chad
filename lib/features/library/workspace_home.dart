@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../services/database_store.dart';
 import '../../services/sqlite_game_archive.dart';
+import '../analysis/full_game_analysis_screen.dart';
 import '../board/free_board_screen.dart';
 import '../profile/profile_screen.dart';
 import '../settings/settings_screen.dart';
@@ -249,9 +250,16 @@ class _WorkspaceHomeState extends State<WorkspaceHome> {
       SettingsScreen(onOpenProfile: _profile),
     ]);
     return PopScope(canPop: _section != 0 || active < 0,
-      onPopInvokedWithResult: (didPop, _) { if (!didPop && active >= 0 && _section == 0) _showCatalog(); },
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop || active < 0 || _section != 0) return;
+        // Close the nested archive's compact drawer before leaving the base.
+        if (ModalRoute.of(context)?.willHandlePopInternally ?? false) {
+          Navigator.of(context).pop();
+        } else { _showCatalog(); }
+      },
       child: Scaffold(
-        appBar: AppBar(title: Text(switch (_section) { 1 => 'Tablero', 2 => 'Ajustes', _ => 'CHAD' })),
+        appBar: AppBar(title: Text(switch (_section) { 1 => 'Tablero', 2 => 'Ajustes', _ => 'CHAD' }),
+          actions: const [FullGameAnalysisShortcut()]),
         body: SafeArea(top: false, bottom: rail, child: Stack(fit: StackFit.expand, children: [
           Row(children: [
             if (rail) _WorkspaceRail(section: _section, onSection: (section) => setState(() => _section = section)),

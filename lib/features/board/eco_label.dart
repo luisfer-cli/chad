@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 import '../../models/eco_openings.dart';
 
 /// Positions are ordered from the current position backwards along its line.
-/// The slot has content even before the first known opening, so it never jumps.
+/// Keep a placeholder until an opening can be identified; long names can wrap.
 class EcoLabel extends StatelessWidget {
   const EcoLabel({required this.positions, super.key});
   final List<chess.Position> positions;
@@ -13,17 +13,19 @@ class EcoLabel extends StatelessWidget {
   Widget build(BuildContext context) => FutureBuilder<EcoOpenings>(
     future: EcoOpenings.load(),
     builder: (context, snapshot) {
-      String? code;
+      EcoOpening? opening;
       final catalog = snapshot.data;
       if (catalog != null) {
         for (final position in positions) {
-          code = catalog.forPosition(position)?.code;
-          if (code != null) break;
+          opening = catalog.forPosition(position);
+          if (opening != null) break;
         }
       }
+      final label = opening == null ? '—' : '${opening.code} · ${opening.name}';
       return Align(alignment: AlignmentDirectional.centerStart, child: Padding(
         padding: const EdgeInsetsDirectional.fromSTEB(4, 2, 4, 2),
-        child: Text('ECO ${code ?? '—'}', key: const ValueKey('eco-value'),
+        child: Text(label, key: const ValueKey('eco-value'),
+          semanticsLabel: opening == null ? 'Apertura sin identificar' : null,
           style: Theme.of(context).textTheme.labelMedium),
       ));
     },

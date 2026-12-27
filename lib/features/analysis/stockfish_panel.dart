@@ -42,7 +42,8 @@ class _StockfishPanelState extends State<StockfishPanel> with WidgetsBindingObse
   bool _enabled = false, _preferenceLoaded = false, _visible = false, _foreground = true, _opening = false;
   int _generation = 0;
 
-  bool get _wanted => mounted && _enabled && widget.available && _visible && _foreground;
+  bool get _wanted => mounted && _enabled && widget.available && _visible && _foreground &&
+    !StockfishHost.fullGameActive.value;
 
   @override
   void initState() {
@@ -50,6 +51,7 @@ class _StockfishPanelState extends State<StockfishPanel> with WidgetsBindingObse
     final lifecycle = WidgetsBinding.instance.lifecycleState;
     _foreground = lifecycle == null || lifecycle == AppLifecycleState.resumed;
     WidgetsBinding.instance.addObserver(this);
+    StockfishHost.fullGameActive.addListener(_fullGameChanged);
     unawaited(_load());
   }
 
@@ -89,6 +91,12 @@ class _StockfishPanelState extends State<StockfishPanel> with WidgetsBindingObse
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     setState(() => _foreground = state == AppLifecycleState.resumed);
+    _sync();
+  }
+
+  void _fullGameChanged() {
+    if (!mounted) return;
+    setState(() => _phase = null);
     _sync();
   }
 
@@ -229,6 +237,7 @@ class _StockfishPanelState extends State<StockfishPanel> with WidgetsBindingObse
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    StockfishHost.fullGameActive.removeListener(_fullGameChanged);
     _release();
     super.dispose();
   }
@@ -241,7 +250,9 @@ class _StockfishPanelState extends State<StockfishPanel> with WidgetsBindingObse
       selectedIcon: const ExcludeSemantics(child: Icon(Icons.psychology)));
     final lines = _lines.values.toList()..sort((a, b) => a.index.compareTo(b.index));
     final fen = widget.position.fen;
-    final analysis = !_enabled ? const SizedBox.shrink() : _StockfishResults(
+    final analysis = !_enabled ? const SizedBox.shrink() : StockfishHost.fullGameActive.value
+      ? const WorkspaceNotice('Stockfish está analizando una partida completa en segundo plano.')
+      : _StockfishResults(
       phase: _phase, infinite: _request?.infinite ?? false, lines: lines, retry: _retry,
       useLineLabel: widget.useLineLabel,
       onMove: widget.onUseLine == null ? null : (moves) => widget.onUseLine!(fen, moves));
