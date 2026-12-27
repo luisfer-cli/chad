@@ -18,6 +18,11 @@ void main() {
   sqfliteFfiInit();
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
+  test('listar bases nativas no requiere consultar el directorio de documentos', () async {
+    final store = DatabaseStore(documentsDirectory: () async => throw StateError('Directorio no disponible'));
+    expect(await store.recentSummaries(includeNative: true), isEmpty);
+  });
+
   test('convierte un PGN, pagina, edita una fila y exporta sin modificar el original', () async {
     final dir = await Directory.systemTemp.createTemp('chad_native_');
     addTearDown(() => dir.delete(recursive: true));

@@ -57,6 +57,7 @@ class DatabaseStore {
   final Future<Directory> Function() _documentsDirectory;
   final DatabaseFactory? _sqliteFactory;
   static const _indexKey = 'recent_pgn_paths_v1';
+  static const _nativeIndexKey = 'recent_chad_paths_v1';
   static const _recentCountsKey = 'recent_pgn_counts_v1';
 
   Future<List<PgnGame>> _parse(String source) => compute(PgnGame.parseAll, source);
@@ -147,20 +148,15 @@ class DatabaseStore {
         gameCount: count, sizeBytes: stat.size));
     }
     if (includeNative) {
-      final directory = Directory(path.join((await _documentsDirectory()).path, 'native_databases'));
-      if (await directory.exists()) {
-        final native = <RecentDatabase>[];
-        await for (final entry in directory.list(followLinks: false)) {
-          if (entry is! File || path.extension(entry.path) != SqliteGameArchive.extension) continue;
-          final stat = await entry.stat();
-          if (stat.type == FileSystemEntityType.file && stat.size > 0) {
-            native.add(RecentDatabase(name: path.basename(entry.path), path: entry.path,
-              sizeBytes: stat.size, isNative: true));
-          }
+      final native = <RecentDatabase>[];
+      for (final filename in prefs.getStringList(_nativeIndexKey) ?? const <String>[]) {
+        final stat = await File(filename).stat();
+        if (stat.type == FileSystemEntityType.file && stat.size > 0) {
+          native.add(RecentDatabase(name: path.basename(filename), path: filename,
+            sizeBytes: stat.size, isNative: true));
         }
-        native.sort((a, b) => a.name.compareTo(b.name));
-        databases.insertAll(0, native);
       }
+      databases.insertAll(0, native);
     }
     return databases;
   }
@@ -222,6 +218,7 @@ class DatabaseStore {
       final targetPath = destination.path;
       checkCancelled();
       await staged.rename(targetPath);
+      await _remember(targetPath, key: _nativeIndexKey);
       published = true;
       return RecentDatabase(name: path.basename(targetPath), path: targetPath,
         isNative: true, gameCount: count);
@@ -798,12 +795,12 @@ class DatabaseStore {
 
   static String _escape(String value) => value.replaceAll('"', "'");
 
-  Future<void> _remember(String path) async {
+  Future<void> _remember(String path, {String key = _indexKey}) async {
     final prefs = await SharedPreferences.getInstance();
-    final paths = prefs.getStringList(_indexKey) ?? <String>[];
+    final paths = prefs.getStringList(key) ?? <String>[];
     paths.remove(path);
     paths.insert(0, path);
-    if (!await prefs.setStringList(_indexKey, paths)) throw StateError('No se pudo actualizar la lista de bases.');
+    if (!await prefs.setStringList(key, paths)) throw StateError('No se pudo actualizar la lista de bases.');
   }
 
   /// Creates a new library database without overwriting existing user files.
