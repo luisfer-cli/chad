@@ -86,14 +86,14 @@ class _WorkspaceHomeState extends State<WorkspaceHome> {
   Future<void> _open(RecentDatabase entry) async {
     if (_operation != null) return;
     if (entry.isNative) { _activate(entry); return; }
-    await _run('Abriendo PGN en SQLite…', () async {
+    await _run('Importando partida…', () async {
       final opened = await _store.openLegacyPgn(entry, onProgress: _updateProgress, isCancelled: () => _cancelled);
       await _refresh();
       _activate(opened);
     }, cancellable: true);
   }
 
-  Future<void> _import() => _run('Importando PGN a SQLite…', () async {
+  Future<void> _import() => _run('Importando partida…', () async {
     final archive = await _store.pickWorkspacePgn(onProgress: _updateProgress, isCancelled: () => _cancelled);
     if (archive == null) return;
     await _refresh();
@@ -212,29 +212,34 @@ class _WorkspaceHomeState extends State<WorkspaceHome> {
         SqliteArchivePane(key: ValueKey(db.path), database: db, store: _store, revision: _revisions[db.path] ?? 0,
           position: _positions[db.path], externalBusy: busy, onTransfer: _transfer, onArchiveMenu: () => _manage(db))]);
     final sections = IndexedStack(index: _section, children: [library,
-      FreeBoardScreen(onSearchPosition: _searchPosition, onWorkspaceSaved: (database) {
-        setState(() => _revisions[database.path] = (_revisions[database.path] ?? 0) + 1);
-        unawaited(_refresh());
-      }),
+      TickerMode(enabled: _section == 1, child: FreeBoardScreen(onSearchPosition: _searchPosition,
+        onWorkspaceSaved: (database) {
+          setState(() => _revisions[database.path] = (_revisions[database.path] ?? 0) + 1);
+          unawaited(_refresh());
+        })),
       SettingsScreen(onOpenProfile: _profile),
     ]);
     return PopScope(canPop: _section != 0 || active < 0,
       onPopInvokedWithResult: (didPop, _) { if (!didPop && active >= 0 && _section == 0) _showCatalog(); },
       child: Scaffold(
         appBar: AppBar(title: Text(switch (_section) { 1 => 'Tablero', 2 => 'Ajustes', _ => 'CHAD' })),
-        body: SafeArea(top: false, bottom: rail, child: Column(children: [
-          if (_operation case final operation?) WorkspaceNotice(_cancelling ? 'Cancelando…' : operation,
-            action: _cancellable ? TextButton(onPressed: _cancelling ? null : () => setState(() => _cancelling = true),
-              child: const Text('Cancelar')) : null),
-          if (busy) LinearProgressIndicator(value: _progress, semanticsLabel: 'Operación en curso'),
-          if (_message case final message?) WorkspaceNotice(message, action: _undo == null ? null :
-            TextButton(onPressed: () { final undo = _undo; if (undo != null) unawaited(_run('Restaurando…', undo)); },
-              child: const Text('Deshacer'))),
-          Expanded(child: Row(children: [
+        body: SafeArea(top: false, bottom: rail, child: Stack(fit: StackFit.expand, children: [
+          Row(children: [
             if (rail) _WorkspaceRail(section: _section, onSection: (section) => setState(() => _section = section)),
             // Preserve the board and open tabs when the navigation changes on rotation.
             Expanded(key: const ValueKey('workspace-sections'), child: sections),
-          ])),
+          ]),
+          if (_operation case final operation?) PositionedDirectional(top: 0, start: 0, end: 0,
+            child: _WorkspaceFeedback(label: _cancelling ? 'Cancelando…' : operation, busy: true,
+              progress: _progress, action: !_cancellable ? null : TextButton(
+                onPressed: _cancelling ? null : () => setState(() => _cancelling = true),
+                child: const Text('Cancelar')))),
+          if (_message case final message?) PositionedDirectional(bottom: 0, start: 0, end: 0,
+            child: _WorkspaceFeedback(label: message, action: Wrap(children: [
+              if (_undo case final undo?) TextButton(onPressed: () => unawaited(_run('Restaurando…', undo)),
+                child: const Text('Deshacer')),
+              TextButton(onPressed: () => setState(() { _message = null; _undo = null; }), child: const Text('Cerrar aviso')),
+            ]))),
         ])),
         bottomNavigationBar: rail ? null : NavigationBar(selectedIndex: _section,
           onDestinationSelected: (section) => setState(() => _section = section), destinations: const [
@@ -244,6 +249,22 @@ class _WorkspaceHomeState extends State<WorkspaceHome> {
           ]),
       ));
   }
+}
+
+class _WorkspaceFeedback extends StatelessWidget {
+  const _WorkspaceFeedback({required this.label, this.progress, this.action, this.busy = false});
+  final String label;
+  final double? progress;
+  final Widget? action;
+  final bool busy;
+
+  @override
+  Widget build(BuildContext context) => Material(elevation: 3,
+    color: Theme.of(context).colorScheme.surfaceContainerHigh,
+    child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      WorkspaceNotice(label, action: action),
+      if (busy) LinearProgressIndicator(value: progress, semanticsLabel: 'Operación en curso'),
+    ]));
 }
 
 enum _Manage { rename, duplicate, merge, export, trash }
@@ -337,13 +358,16 @@ class _WorkspaceTabStrip extends StatelessWidget {
       Expanded(child: SingleChildScrollView(scrollDirection: Axis.horizontal,
         child: Row(children: [for (var i = 0; i < tabs.length; i++)
           _WorkspaceDropTarget(key: ValueKey(tabs[i].path), database: tabs[i], enabled: enabled, onDrop: onDrop,
-            child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 245), child: Row(mainAxisSize: MainAxisSize.min,
-              children: [Flexible(child: ChoiceChip(selected: i == activeIndex, label: Text(tabs[i].name),
+            child: Padding(padding: const EdgeInsetsDirectional.only(end: 6), child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 245),
+              child: ChoiceChip(selected: i == activeIndex, showCheckmark: false, label: Text(tabs[i].name),
                 avatar: const ExcludeSemantics(child: Icon(Icons.storage_outlined)),
-                onSelected: enabled ? (_) => onOpen(tabs[i]) : null)),
-                WorkspaceIcon('Cerrar ${tabs[i].name}', Icons.close, enabled ? () => onClose(tabs[i].path) : null),
-              ]))),
+                onSelected: enabled ? (_) => onOpen(tabs[i]) : null)))),
         ]))),
+      Semantics(button: true, child: PopupMenuButton<String>(tooltip: 'Administrar pestañas',
+        enabled: enabled, icon: const ExcludeSemantics(child: Icon(Icons.more_horiz)), onSelected: onClose,
+        itemBuilder: (_) => [for (final tab in tabs)
+          PopupMenuItem(value: tab.path, child: Text('Cerrar ${tab.name}'))])),
     ]));
 }
 
@@ -403,7 +427,7 @@ class _WorkspaceCatalog extends StatelessWidget {
             return _WorkspaceDropTarget(key: ValueKey(entry.path), database: entry, enabled: enabled,
               onDrop: onDrop, child: ListTile(minTileHeight: 56, title: Text(entry.name),
                 leading: ExcludeSemantics(child: Icon(entry.isNative ? Icons.storage_outlined : Icons.description_outlined)),
-                subtitle: !entry.isNative ? const Text('Abrir PGN en SQLite') :
+                subtitle: !entry.isNative ? const Text('Importar partida') :
                   openPaths.contains(entry.path) ? const Text('Abierta') : null,
                 trailing: const ExcludeSemantics(child: Icon(Icons.chevron_right)),
                 onTap: enabled ? () => onOpen(entry) : null));

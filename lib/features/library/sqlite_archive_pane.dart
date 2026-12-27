@@ -35,7 +35,8 @@ class _Loading<T> extends _Load<T> { const _Loading(); }
 class _LoadError<T> extends _Load<T> { const _LoadError(); }
 class _Loaded<T> extends _Load<T> { const _Loaded(this.data); final T data; }
 
-typedef _BrowserPage = ({List<IndexedGameSummary> games, bool previous, bool next});
+typedef _BrowserPage = ({List<IndexedGameSummary> games, int first, bool previous, bool next,
+  int? cursor, bool reverse});
 
 class _SqliteArchivePaneState extends State<SqliteArchivePane> {
   static const _size = 50;
@@ -72,7 +73,7 @@ class _SqliteArchivePaneState extends State<SqliteArchivePane> {
     if (--_running == 0 && !mounted) await _archive.close();
   }
 
-  Future<void> _load({int? from, bool reverse = false}) async {
+  Future<void> _load({int? from, bool reverse = false, int first = 1}) async {
     final request = ++_request;
     final fen = _fen;
     setState(() => _state = const _Loading());
@@ -86,7 +87,8 @@ class _SqliteArchivePaneState extends State<SqliteArchivePane> {
       final pageRows = rows.take(_size);
       if (!mounted || request != _request) return;
       setState(() => _state = _Loaded((games: reverse ? pageRows.toList().reversed.toList() : pageRows.toList(),
-        previous: reverse ? more : from != null, next: reverse ? from != null : more)));
+        first: first, previous: reverse ? more : from != null, next: reverse ? from != null : more,
+        cursor: from, reverse: reverse)));
     } catch (_) {
       if (mounted && request == _request) setState(() => _state = const _LoadError());
     } finally { await _finish(); }
@@ -110,26 +112,33 @@ class _SqliteArchivePaneState extends State<SqliteArchivePane> {
     if (!_selection.remove(id)) _selection.add(id);
   });
 
-  Future<void> _edit({int? id, bool review = false}) => _commit(() async {
-    final game = id == null ? null : await _archive.readGame(id);
+  Future<void> _openGame(int id) => _commit(() async {
+    final game = await _archive.readGame(id);
     if (!mounted) return;
-    final navigator = Navigator.of(context);
-    if (review && game != null) {
-      await navigator.push(MaterialPageRoute(builder: (_) => GameReviewScreen(game: game, initialFen: _fen)));
-      return;
-    }
-    final saved = await navigator.push<Map<String, String>>(MaterialPageRoute(builder: (_) => CreateGameScreen(
-      game: game, onSave: (data) async {
-        final raw = DatabaseStore.editedGamePgn(game ?? const PgnGame(tags: {}, moves: '', raw: ''),
+    final page = switch (_state) { _Loaded<_BrowserPage>(:final data) => data, _ => null };
+    var expected = game.raw;
+    var changed = false;
+    await Navigator.of(context).push(MaterialPageRoute(builder: (_) => GameReviewScreen(
+      game: game, initialFen: _fen, noteIdentity: '${widget.database.path}:$id',
+      onSavePgn: (raw) async {
+        final replacement = PgnGame.parseAll(raw).single.raw;
+        await _archive.updateGame(id, expectedRaw: expected, replacement: replacement);
+        expected = replacement;
+        changed = true;
+      },
+    )));
+    if (mounted && changed) await _load(from: page?.cursor, reverse: page?.reverse ?? false, first: page?.first ?? 1);
+  });
+
+  Future<void> _edit() => _commit(() async {
+    final saved = await Navigator.of(context).push<Map<String, String>>(MaterialPageRoute(builder: (_) => CreateGameScreen(
+      onSave: (data) async {
+        final raw = DatabaseStore.editedGamePgn(const PgnGame(tags: {}, moves: '', raw: ''),
           white: data['white']!, black: data['black']!, event: data['event']!, date: data['date']!,
           result: data['result']!, moves: data['moves']!);
-        if (game != null && id != null) {
-          await _archive.updateGame(id, expectedRaw: game.raw, replacement: raw);
-        } else {
-          final parsed = PgnGame.parseAll(raw);
-          if (parsed.length != 1) throw const FormatException('Una sola partida');
-          await _archive.addGames(parsed);
-        }
+        final parsed = PgnGame.parseAll(raw);
+        if (parsed.length != 1) throw const FormatException('Una sola partida');
+        await _archive.addGames(parsed);
       })));
     if (mounted && saved != null) { setState(() => _message = 'Partida guardada.'); await _load(); }
   });
@@ -269,17 +278,18 @@ class _SqliteArchivePaneState extends State<SqliteArchivePane> {
           action: TextButton(onPressed: filtered ? _clearFilters : _edit, child: Text(filtered ? 'Ver todas' : 'Añadir partida'))),
         _Loaded<_BrowserPage>(:final data) => _WorkspaceGames(key: ValueKey(data.games.first.index),
           database: widget.database, games: data.games, selecting: _selecting, selected: _selection,
-          enabled: !locked, onToggle: _toggle, onEdit: (id) => _edit(id: id),
-          onOpen: (id) => _edit(id: id, review: true)),
+          enabled: !locked, onToggle: _toggle, onOpen: _openGame),
       }),
       if (_state case _Loaded<_BrowserPage>(:final data))
         Wrap(alignment: WrapAlignment.center, crossAxisAlignment: WrapCrossAlignment.center, children: [
           if (data.games.isNotEmpty) ...[
             WorkspaceIcon('Página anterior', Icons.chevron_left, !data.previous || _committing ? null :
-              () => _load(from: data.games.first.index, reverse: true)),
-            Text('${data.games.length} partidas'),
+              () => _load(from: data.games.first.index, reverse: true,
+                first: (data.first - _size).clamp(1, data.first))),
+            Semantics(liveRegion: true, label: 'Partidas ${data.first} a ${data.first + data.games.length - 1}',
+              child: ExcludeSemantics(child: Text('${data.first}–${data.first + data.games.length - 1}'))),
             WorkspaceIcon('Página siguiente', Icons.chevron_right, !data.next || _committing ? null :
-              () => _load(from: data.games.last.index)),
+              () => _load(from: data.games.last.index, first: data.first + data.games.length)),
             WorkspaceIcon('Duplicados exactos', Icons.find_in_page_outlined, _committing ? null : _duplicates),
           ],
           WorkspaceIcon('Partidas retiradas', Icons.restore_from_trash_outlined, _committing ? null : _removed),
@@ -290,13 +300,12 @@ class _SqliteArchivePaneState extends State<SqliteArchivePane> {
 
 class _WorkspaceGames extends StatelessWidget {
   const _WorkspaceGames({required this.database, required this.games, required this.selecting,
-    required this.selected, required this.enabled, required this.onToggle, required this.onEdit,
-    required this.onOpen, super.key});
+    required this.selected, required this.enabled, required this.onToggle, required this.onOpen, super.key});
   final RecentDatabase database;
   final List<IndexedGameSummary> games;
   final Set<int> selected;
   final bool selecting, enabled;
-  final ValueChanged<int> onToggle, onEdit, onOpen;
+  final ValueChanged<int> onToggle, onOpen;
 
   @override
   Widget build(BuildContext context) => ListView.separated(itemCount: games.length,
@@ -310,7 +319,7 @@ class _WorkspaceGames extends StatelessWidget {
         leading: selecting ? Semantics(label: 'Seleccionar $name', child: Checkbox(value: checked,
           onChanged: enabled ? (_) => onToggle(id) : null)) : const ExcludeSemantics(child: Icon(Icons.format_list_numbered)),
         title: Text(name), subtitle: Text('${game.result} · ${game.event}'),
-        trailing: selecting ? null : WorkspaceIcon('Editar $name', Icons.edit_outlined, enabled ? () => onEdit(id) : null),
+        trailing: selecting ? null : const ExcludeSemantics(child: Icon(Icons.chevron_right)),
         onTap: enabled ? () => (selecting ? onToggle : onOpen)(id) : null);
       if (!enabled) return row;
       return LongPressDraggable<WorkspaceSelection>(key: ValueKey((database.path, id)),

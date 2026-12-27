@@ -7,8 +7,8 @@ const _transportWidth = 4 * _editorTarget + 12;
 class _EditorLayout extends StatelessWidget {
   const _EditorLayout({required this.toolbar, required this.invalid, required this.navigation,
     required this.tools, required this.topPlayer, required this.bottomPlayer, required this.status,
-    required this.board, required this.details, required this.viewportHeight});
-  final Widget toolbar, navigation, tools, status, details;
+    required this.board, required this.details, required this.viewportHeight, required this.eco});
+  final Widget toolbar, navigation, tools, status, details, eco;
   final _EditorBoard board;
   final bool invalid;
   final double? viewportHeight;
@@ -26,7 +26,7 @@ class _EditorLayout extends StatelessWidget {
     // Split only if a useful board and an entire transport strip fit side by side.
     final split = constraints.maxWidth >= 480 && constraints.maxWidth > window.height && height >= 156;
     final captions = [if (_hasName(topPlayer)) topPlayer!, if (_hasName(bottomPlayer)) bottomPlayer!];
-    final statusSpace = 2 * MediaQuery.textScalerOf(context).scale(14) + 8;
+    final statusSpace = 3 * MediaQuery.textScalerOf(context).scale(14) + 12;
     final boardSide = math.max(0.0, math.min(height - statusSpace,
       math.min(640.0, constraints.maxWidth - _transportWidth - 12)));
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -35,7 +35,7 @@ class _EditorLayout extends StatelessWidget {
       if (split)
         Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
           SizedBox(width: boardSide, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [_BoardSize(side: boardSide, child: board), status])),
+            children: [eco, _BoardSize(side: boardSide, child: board), status])),
           const SizedBox(width: 12),
           Expanded(child: SizedBox(height: height, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -51,6 +51,7 @@ class _EditorLayout extends StatelessWidget {
         ])
       else Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 720),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          eco,
           toolbar,
           if (_hasName(topPlayer)) _PlayerCaption(topPlayer!),
           board,
@@ -236,10 +237,10 @@ class _EditorActions extends StatelessWidget {
         _EditorIcon(label: hideFuture ? 'Mostrar jugadas siguientes' : 'Ocultar jugadas siguientes',
           icon: hideFuture ? Icons.visibility_off_outlined : Icons.visibility_outlined,
           selected: hideFuture, onPressed: onToggleFuture, order: 25),
-        if (variations.length > 1)
-          FocusTraversalOrder(order: const NumericFocusOrder(26), child: Semantics(button: true,
+        FocusTraversalOrder(order: const NumericFocusOrder(26), child: Semantics(button: true,
             sortKey: const OrdinalSortKey(26), child: SizedBox(width: _editorTarget, height: _editorTarget,
-              child: PopupMenuButton<_Node>(tooltip: 'Elegir variante', onSelected: onVariation,
+              child: PopupMenuButton<_Node>(tooltip: 'Elegir variante', enabled: variations.length > 1,
+                onSelected: onVariation,
                 icon: const ExcludeSemantics(child: Icon(Icons.alt_route)),
                 itemBuilder: (_) => [for (final move in variations) PopupMenuItem(value: move, child: Text(move.san))])))),
       ],
@@ -247,8 +248,7 @@ class _EditorActions extends StatelessWidget {
 }
 
 class _EditorDetails extends StatelessWidget {
-  const _EditorDetails({required this.positions, required this.moveTree, required this.analysis});
-  final List<chess.Position> positions;
+  const _EditorDetails({required this.moveTree, required this.analysis});
   final Widget moveTree;
   final Widget? analysis;
 
@@ -257,7 +257,6 @@ class _EditorDetails extends StatelessWidget {
     Card(key: const ValueKey('move-tree-panel'), clipBehavior: Clip.antiAlias,
       child: ConstrainedBox(constraints: BoxConstraints(maxHeight: math.min(MediaQuery.sizeOf(context).height * .21, 160)),
         child: moveTree)),
-    EcoLabel(positions: positions),
     if (analysis case final panel?) panel,
   ]);
 }

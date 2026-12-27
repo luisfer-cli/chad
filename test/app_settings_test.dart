@@ -14,6 +14,7 @@ void main() {
     settings.setTheme(ThemeMode.light);
     settings.setAccent(AppAccent.violet);
     settings.setSeconds(10);
+    settings.setInfiniteAnalysis(true);
     settings.setSkill(12);
     settings.setVariations(3);
     settings.setShowBestMove(false);
@@ -23,6 +24,7 @@ void main() {
     expect(restored.themeMode, ThemeMode.light);
     expect(restored.accent, AppAccent.violet);
     expect(restored.analysisSeconds, 10);
+    expect(restored.infiniteAnalysis, isTrue);
     expect(restored.skillLevel, 12);
     expect(restored.variations, 3);
     expect(restored.showBestMove, isFalse);

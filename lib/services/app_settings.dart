@@ -8,6 +8,7 @@ class AppSettings extends ChangeNotifier {
   ThemeMode themeMode = ThemeMode.dark;
   AppAccent accent = AppAccent.green;
   int analysisSeconds = 3;
+  bool infiniteAnalysis = false;
   int skillLevel = 20;
   int variations = 1;
   bool showBestMove = true;
@@ -36,6 +37,7 @@ class AppSettings extends ChangeNotifier {
         .firstOrNull ?? AppAccent.green;
     final seconds = prefs.getInt('analysis_seconds') ?? 3;
     analysisSeconds = durations.contains(seconds) ? seconds : 3;
+    infiniteAnalysis = prefs.getBool('stockfish_infinite') ?? false;
     skillLevel = (prefs.getInt('stockfish_skill') ?? 20).clamp(0, 20);
     variations = (prefs.getInt('stockfish_variations') ?? 1).clamp(1, 5);
     showBestMove = prefs.getBool('show_best_move') ?? true;
@@ -56,6 +58,11 @@ class AppSettings extends ChangeNotifier {
     if (!durations.contains(value)) return;
     analysisSeconds = value;
     _save('analysis_seconds', value);
+  }
+
+  void setInfiniteAnalysis(bool value) {
+    infiniteAnalysis = value;
+    _save('stockfish_infinite', value);
   }
 
   void setSkill(int value) {

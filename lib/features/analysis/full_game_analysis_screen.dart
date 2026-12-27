@@ -7,6 +7,7 @@ import 'package:stockfish_chess_engine/stockfish_chess_engine_state.dart';
 
 import '../../models/pgn_database.dart';
 import '../../services/app_settings.dart';
+import '../../services/stockfish_host.dart';
 
 /// Analyses positions in the recorded main line, not the PGN variations.
 class FullGameAnalysisScreen extends StatefulWidget {
@@ -23,7 +24,9 @@ class _FullGameAnalysisScreenState extends State<FullGameAnalysisScreen> {
   Stockfish? _engine;
   StreamSubscription<String>? _output;
   bool _running = false;
+  bool _uciSent = false;
   bool _startedSearch = false;
+  int _generation = 0;
   bool _invalid = false;
   int _index = 0;
   int _seconds = 3;
@@ -61,19 +64,25 @@ class _FullGameAnalysisScreenState extends State<FullGameAnalysisScreen> {
     }
   }
 
-  void _start() {
+  Future<void> _start() async {
     if (_running || _invalid || _positions.length < 2) return;
+    final generation = ++_generation;
     setState(() {
-      _scores.clear(); _index = 0; _running = true; _startedSearch = false;
+      _scores.clear(); _index = 0; _running = true; _uciSent = false; _startedSearch = false;
       _latestScore = null; _latestDepth = null; _status = 'Iniciando motor…';
     });
     try {
-      final engine = Stockfish();
+      final engine = await StockfishHost.open(() => mounted && generation == _generation && _running);
+      if (engine == null) return;
+      if (!mounted || generation != _generation) { StockfishHost.close(engine); return; }
       _engine = engine;
-      _output = engine.stdout.listen(_line, onError: (_) => _finish('No se pudo leer el motor.'));
+      _output = engine.stdout.listen((raw) {
+        if (generation != _generation) return;
+        try { _line(raw.trim()); } catch (_) { _finish('Se interrumpió el análisis.'); }
+      }, onError: (_) { if (generation == _generation) _finish('No se pudo leer el motor.'); });
       engine.state.addListener(_stateChanged);
       _stateChanged();
-    } catch (_) { _finish('No se pudo iniciar Stockfish en este dispositivo.'); }
+    } catch (_) { if (generation == _generation) _finish('No se pudo iniciar Stockfish en este dispositivo.'); }
   }
 
   void _stateChanged() {
@@ -81,13 +90,9 @@ class _FullGameAnalysisScreenState extends State<FullGameAnalysisScreen> {
     if (!mounted || !_running || engine == null) return;
     if (engine.state.value == StockfishState.error) {
       _finish('Stockfish no pudo iniciarse en este dispositivo.');
-    } else if (engine.state.value == StockfishState.ready && !_startedSearch) {
-      _startedSearch = true;
-      engine.stdin = 'uci';
-      engine.stdin = 'setoption name Skill Level value ${_settings?.skillLevel ?? 20}';
-      engine.stdin = 'setoption name MultiPV value 1';
-      engine.stdin = 'isready';
-      _search();
+    } else if (engine.state.value == StockfishState.ready && !_uciSent) {
+      _uciSent = true;
+      try { engine.stdin = 'uci'; } catch (_) { _finish('No se pudo iniciar el análisis.'); }
     }
   }
 
@@ -100,7 +105,19 @@ class _FullGameAnalysisScreenState extends State<FullGameAnalysisScreen> {
 
   void _line(String line) {
     if (!mounted || !_running) return;
-    if (line.startsWith('info ') && line.contains(' pv ')) {
+    if (line == 'uciok') {
+      final engine = _engine;
+      if (engine == null) return;
+      engine.stdin = 'setoption name Threads value 1';
+      engine.stdin = 'setoption name Hash value 32';
+      engine.stdin = 'setoption name Skill Level value ${_settings?.skillLevel ?? 20}';
+      engine.stdin = 'setoption name MultiPV value 1';
+      engine.stdin = 'isready';
+      return;
+    }
+    if (line == 'readyok' && !_startedSearch) { _startedSearch = true; _search(); return; }
+    if (!_startedSearch) return;
+    if (line.startsWith('info ')  && line.contains(' pv ')) {
       final score = RegExp(r'\bscore (cp|mate) (-?\d+)').firstMatch(line);
       final depth = RegExp(r'\bdepth (\d+)').firstMatch(line);
       if (score != null) {
@@ -118,22 +135,26 @@ class _FullGameAnalysisScreenState extends State<FullGameAnalysisScreen> {
     }
   }
 
-  void _finish(String status) {
+  void _stop() {
+    _generation++;
     _running = false;
-    _engine?.state.removeListener(_stateChanged);
-    _output?.cancel(); _output = null;
-    _engine?.dispose(); _engine = null;
+    final engine = _engine;
+    _engine = null;
+    unawaited(_output?.cancel());
+    _output = null;
+    if (engine != null) {
+      engine.state.removeListener(_stateChanged);
+      StockfishHost.close(engine);
+    }
+  }
+
+  void _finish(String status) {
+    _stop();
     if (mounted) setState(() => _status = status);
   }
 
   @override
-  void dispose() {
-    _running = false;
-    _engine?.state.removeListener(_stateChanged);
-    _output?.cancel();
-    _engine?.dispose();
-    super.dispose();
-  }
+  void dispose() { _stop(); super.dispose(); }
 
   @override
   Widget build(BuildContext context) => Scaffold(

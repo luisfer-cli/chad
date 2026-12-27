@@ -375,7 +375,7 @@ void main() {
     await tester.ensureVisible(find.byTooltip('Ver comentarios'));
     await tester.tap(find.byTooltip('Ver comentarios'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Editar comentario'));
+    await tester.tap(find.text('Editar comentario'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), 'Nueva idea');
     await tester.tap(find.text('Guardar'));

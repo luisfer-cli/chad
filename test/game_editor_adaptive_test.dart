@@ -65,6 +65,33 @@ void main() {
     expect(find.bySemanticsLabel('e2, peón blanco'), findsOneWidget);
   });
 
+  testWidgets('la lista sigue la jugada activa y el código ECO no cambia de lugar', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(720, 360);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final moves = List.generate(24, (i) => '${i + 1}. ${i.isEven ? 'Nf3 Nf6' : 'Ng1 Ng8'}').join(' ');
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: SingleChildScrollView(
+      child: GameEditor(initialPgn: '[Event "Seguimiento"]\n\n$moves *', onChanged: (_) {}),
+    ))));
+    await tester.pump();
+    final eco = find.byKey(const ValueKey('eco-value'));
+    final origin = tester.getTopLeft(eco);
+    final scroll = tester.widget<SingleChildScrollView>(find.byKey(const ValueKey('move-tree-list'))).controller!;
+    expect(scroll.offset, 0);
+    await tester.tap(find.byTooltip('Ir al final de la línea'));
+    await tester.pump();
+    await tester.pump();
+    expect(scroll.offset, greaterThan(0));
+    expect(tester.getTopLeft(eco), origin);
+    expect(tester.widget<Text>(eco).data, matches(r'^ECO (—|[A-E]\d{2})$'));
+    await tester.tap(find.byTooltip('Ir al inicio'));
+    await tester.pump();
+    await tester.pump();
+    expect(scroll.offset, 0);
+    expect(tester.getTopLeft(eco), origin);
+  });
+
   for (final (name, size, split, scale) in layouts) {
     testWidgets('distribuye correctamente: $name', (tester) async {
       tester.view.devicePixelRatio = 1;

@@ -3,315 +3,239 @@ import 'dart:async';
 import 'package:dartchess/dartchess.dart' as chess;
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:stockfish_chess_engine/stockfish_chess_engine.dart';
-import 'package:stockfish_chess_engine/stockfish_chess_engine_state.dart';
 
 import '../../models/pgn_database.dart';
-import '../../services/app_settings.dart';
-import 'engine_line.dart';
-import 'engine_variation_view.dart';
+import '../../services/database_store.dart';
 import '../board/game_editor.dart';
-import 'practice_screen.dart';
+import '../library/create_game_screen.dart';
+import '../library/workspace_controls.dart';
 import 'full_game_analysis_screen.dart';
+import 'practice_screen.dart';
+import 'stockfish_panel.dart';
+
+export 'stockfish_panel.dart' show StockfishPanel;
 
 class GameReviewScreen extends StatefulWidget {
   const GameReviewScreen({required this.game, this.initialFen, this.onPositionChanged,
-    this.onPreviousGame, this.onNextGame, this.gameNumber, this.gameCount, super.key});
+    this.onPreviousGame, this.onNextGame, this.gameNumber, this.gameCount,
+    this.noteIdentity, this.onSavePgn, super.key});
   final PgnGame game;
-  final String? initialFen;
+  final String? initialFen, noteIdentity;
+  final Future<void> Function(String raw)? onSavePgn;
   final ValueChanged<String>? onPositionChanged;
-  final VoidCallback? onPreviousGame;
-  final VoidCallback? onNextGame;
-  final int? gameNumber;
-  final int? gameCount;
+  final VoidCallback? onPreviousGame, onNextGame;
+  final int? gameNumber, gameCount;
 
   @override
   State<GameReviewScreen> createState() => _GameReviewScreenState();
 }
 
 class _GameReviewScreenState extends State<GameReviewScreen> {
-  final _noteController = TextEditingController();
+  final _editor = GameEditorController();
   chess.Position? _position;
-  String _savedNote = '';
-  bool _noteLoaded = false;
-  String get _noteKey => 'game_note_${widget.game.event}_${widget.game.white}_${widget.game.black}';
+  late String _editorSource = widget.game.raw;
+  late String _savedPgn = widget.game.raw;
+  late String _draftPgn = widget.game.raw;
+  late String? _resumeFen = widget.initialFen;
+  late PgnGame _display = widget.game;
+  int _editorRevision = 0;
+  String _note = '', _savedNote = '';
+  bool _noteReady = false, _saving = false, _discardPrompt = false;
+  String? _feedback;
+
+  bool get _editable => widget.onSavePgn != null;
+  bool get _dirty => _draftPgn != _savedPgn || _note != _savedNote;
+  String get _legacyNoteKey => 'game_note_${widget.game.event}_${widget.game.white}_${widget.game.black}';
+  String get _noteKey => widget.noteIdentity == null ? _legacyNoteKey : 'game_note_v2_${widget.noteIdentity}';
+  PgnGame get _currentGame => PgnGame.parseAll(_draftPgn).firstOrNull ?? widget.game;
 
   @override
   void initState() {
     super.initState();
     try {
-      final parsed = chess.PgnGame.parsePgn(widget.game.raw);
-      _position = chess.PgnGame.startingPosition(parsed.headers);
+      _position = chess.PgnGame.startingPosition(chess.PgnGame.parsePgn(widget.game.raw).headers);
+    } catch (_) { /* Invalid games still open with the editor's read-only guard. */ }
+    unawaited(_loadNote());
+  }
+
+  Future<void> _loadNote() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (!mounted) return;
+      setState(() {
+        _savedNote = _note = prefs.getString(_noteKey) ?? prefs.getString(_legacyNoteKey) ?? '';
+        _noteReady = true;
+      });
     } catch (_) {
-      _position = null;
+      if (mounted) setState(() => _feedback = 'No se pudo cargar la nota local.');
     }
-    SharedPreferences.getInstance().then((prefs) {
-      if (mounted) {
-        final note = prefs.getString(_noteKey) ?? '';
-        setState(() {
-          _savedNote = note;
-          if (_noteController.text.isEmpty) _noteController.text = note;
-          _noteLoaded = true;
-        });
+  }
+
+  void _changed(String raw) {
+    final wasDirty = _dirty;
+    _draftPgn = raw;
+    if (wasDirty != _dirty || _feedback != null) setState(() => _feedback = null);
+  }
+
+  Future<void> _save() async {
+    if (_saving || !_dirty) return;
+    final raw = _draftPgn, note = _note;
+    setState(() { _saving = true; _feedback = null; });
+    try {
+      if (raw != _savedPgn && widget.onSavePgn != null) {
+        await widget.onSavePgn!(raw);
+        if (!mounted) return;
+        _savedPgn = raw;
       }
+      if (note != _savedNote) {
+        final prefs = await SharedPreferences.getInstance();
+        if (!await prefs.setString(_noteKey, note)) throw StateError('No se pudo guardar la nota.');
+        if (!mounted) return;
+        _savedNote = note;
+      }
+      setState(() => _feedback = 'Cambios guardados.');
+    } catch (_) {
+      if (mounted) setState(() => _feedback = 'No se pudieron guardar todos los cambios. El borrador sigue abierto.');
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _editMetadata() async {
+    final game = _currentGame;
+    final fields = await Navigator.of(context).push<Map<String, String>>(MaterialPageRoute(
+      builder: (_) => CreateGameScreen(game: game, metadataOnly: true)));
+    if (!mounted || fields == null) return;
+    final raw = DatabaseStore.editedGamePgn(game, white: fields['white']!, black: fields['black']!,
+      event: fields['event']!, date: fields['date']!, result: fields['result']!, moves: fields['moves']!);
+    final parsed = PgnGame.parseAll(raw);
+    if (parsed.length != 1) {
+      setState(() => _feedback = 'No se pudieron aplicar esos datos.');
+      return;
+    }
+    setState(() {
+      _resumeFen = _position?.fen;
+      _draftPgn = _editorSource = parsed.single.raw;
+      _display = parsed.single;
+      _editorRevision++;
+      _feedback = null;
     });
   }
 
-  @override
-  void dispose() { _noteController.dispose(); super.dispose(); }
-
-  Future<void> _saveNote() async {
-    final prefs = await SharedPreferences.getInstance();
-    final note = _noteController.text;
-    await prefs.setString(_noteKey, note);
-    if (mounted) setState(() => _savedNote = note);
-    if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Anotación guardada localmente.')));
+  Future<void> _editNote() async {
+    final note = await showDialog<String>(context: context, builder: (_) => _ReviewNoteDialog(initial: _note));
+    if (mounted && note != null) setState(() { _note = note; _feedback = null; });
   }
 
-  Future<void> _navigateGame(VoidCallback action) async {
-    if (_noteController.text != _savedNote) {
+  Future<void> _leave(VoidCallback action) async {
+    if (_saving || _discardPrompt) return;
+    if (!_dirty) { action(); return; }
+    _discardPrompt = true;
+    try {
       final discard = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
-        title: const Text('Anotación sin guardar'),
-        content: const Text('¿Descartar los cambios de la anotación y cambiar de partida?'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancelar')),
-          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Descartar')),
-        ],
+        title: const Text('Cambios sin guardar'),
+        content: const Text('¿Descartar el borrador de esta partida y salir?'),
+        actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Seguir editando')),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Descartar'))],
       ));
-      if (discard != true || !mounted) return;
-    }
-    action();
+      if (mounted && discard == true) action();
+    } finally { _discardPrompt = false; }
   }
 
+  void _practice() => Navigator.of(context).push(MaterialPageRoute(builder: (_) => PracticeScreen(game: _currentGame)));
+  void _analyze() => Navigator.of(context).push(MaterialPageRoute(builder: (_) => FullGameAnalysisScreen(game: _currentGame)));
+
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Revisar partida'), actions: [
-      if (widget.gameCount != null) ...[
-        IconButton(tooltip: 'Partida anterior',
-          onPressed: !_noteLoaded || widget.onPreviousGame == null ? null : () => _navigateGame(widget.onPreviousGame!),
-          icon: const Icon(Icons.skip_previous)),
-        Center(child: Text('${widget.gameNumber}/${widget.gameCount}')),
-        IconButton(tooltip: 'Partida siguiente',
-          onPressed: !_noteLoaded || widget.onNextGame == null ? null : () => _navigateGame(widget.onNextGame!),
-          icon: const Icon(Icons.skip_next)),
-      ],
-    ]),
-    body: SafeArea(top: false, child: LayoutBuilder(builder: (context, viewport) => ListView(
-      padding: const EdgeInsets.all(8), children: [
-      StockfishPanel(position: _position ?? chess.Chess.initial, available: _position != null, builder: (context, toggle, analysis, engineMove) =>
-        Card(margin: EdgeInsets.zero, child: Padding(padding: const EdgeInsets.all(8), child: GameEditor(
-          initialPgn: widget.game.raw, initialFen: widget.initialFen, readOnly: true, onChanged: (_) {},
-          viewportHeight: viewport.hasBoundedHeight ? viewport.maxHeight - 32 : null,
-          onPositionChanged: (position) {
-            setState(() => _position = position);
-            widget.onPositionChanged?.call(position.fen);
-          },
-          analysis: _position == null ? null : analysis,
-          engineMove: engineMove,
-          toolbarActions: [
-            if (_position != null) toggle,
-            IconButton(tooltip: 'Practicar línea principal', onPressed: () => Navigator.of(context).push(MaterialPageRoute(
-              builder: (_) => PracticeScreen(game: widget.game))), icon: const Icon(Icons.school_outlined)),
-            IconButton(tooltip: 'Analizar partida completa', onPressed: () => Navigator.of(context).push(MaterialPageRoute(
-              builder: (_) => FullGameAnalysisScreen(game: widget.game))), icon: const Icon(Icons.analytics_outlined)),
-          ],
-        )))),
-      ListTile(title: Text('${widget.game.white} – ${widget.game.black}'),
-        subtitle: Text('${widget.game.event} · ${widget.game.result}')),
-      TextField(controller: _noteController, minLines: 2, maxLines: 4,
-        decoration: const InputDecoration(labelText: 'Anotación de esta revisión', border: OutlineInputBorder())),
-      Align(alignment: Alignment.centerRight, child: TextButton.icon(onPressed: _saveNote,
-        icon: const Icon(Icons.save_outlined), label: const Text('Guardar anotación'))),
-    ]))),
+  Widget build(BuildContext context) => PopScope(
+    canPop: !_dirty && !_saving,
+    onPopInvokedWithResult: (popped, _) {
+      if (!popped) unawaited(_leave(() => Navigator.of(context).pop()));
+    },
+    child: Scaffold(
+      appBar: AppBar(title: Text(_editable ? 'Partida' : 'Revisar partida'), actions: [
+        if (widget.gameCount != null) ...[
+          WorkspaceIcon('Partida anterior', Icons.skip_previous, widget.onPreviousGame == null || _saving
+            ? null : () => _leave(widget.onPreviousGame!)),
+          Center(child: Text('${widget.gameNumber}/${widget.gameCount}')),
+          WorkspaceIcon('Partida siguiente', Icons.skip_next, widget.onNextGame == null || _saving
+            ? null : () => _leave(widget.onNextGame!)),
+        ],
+        WorkspaceIcon('Guardar cambios', _dirty ? Icons.save_outlined : Icons.check,
+          _dirty && !_saving ? _save : null),
+      ]),
+      body: SafeArea(top: false, child: LayoutBuilder(builder: (context, viewport) => ListView(
+        padding: const EdgeInsets.all(8), children: [
+          StockfishPanel(position: _position ?? chess.Chess.initial, available: _position != null,
+            useLineLabel: (index) => 'Añadir línea $index al borrador',
+            onUseLine: _editable && !_saving ? (fen, moves) {
+              if (!_editor.addEngineLine(fen, moves)) {
+                setState(() => _feedback = 'La línea ya no corresponde a esta posición.');
+              }
+            } : null,
+            builder: (context, toggle, analysis, engineMove) => Padding(padding: const EdgeInsets.all(8),
+              child: GameEditor(key: ValueKey(_editorRevision), initialPgn: _editorSource,
+                initialFen: _resumeFen, controller: _editor, readOnly: !_editable || _saving,
+                onChanged: (_) {}, onPgnChanged: _changed,
+                viewportHeight: viewport.hasBoundedHeight ? viewport.maxHeight - 32 : null,
+                onPositionChanged: (position) {
+                  setState(() => _position = position);
+                  widget.onPositionChanged?.call(position.fen);
+                },
+                analysis: _position == null ? null : analysis, engineMove: engineMove,
+                toolbarActions: [
+                  if (_position != null) toggle,
+                  if (_editable) WorkspaceIcon('Datos de la partida', Icons.badge_outlined, _saving ? null : _editMetadata),
+                  WorkspaceIcon('Nota personal', Icons.sticky_note_2_outlined, !_noteReady || _saving ? null : _editNote),
+                  WorkspaceIcon('Practicar línea principal', Icons.school_outlined, _practice),
+                  WorkspaceIcon('Analizar partida completa', Icons.analytics_outlined, _analyze),
+                ],
+              ))),
+          if (_saving) const LinearProgressIndicator(semanticsLabel: 'Guardando cambios'),
+          if (_feedback case final label?) WorkspaceNotice(label),
+          _ReviewSummary(game: _display, note: _note, canEditNote: _noteReady && !_saving, onNote: _editNote),
+        ],
+      ))),
+    ),
   );
 }
 
-/// Analyses the current position whenever the engine is enabled.
-class StockfishPanel extends StatefulWidget {
-  const StockfishPanel({required this.position, required this.builder, this.onUseLine, this.available = true, super.key});
-  final chess.Position position;
-  final bool available;
-  final Widget Function(BuildContext context, Widget toggle, Widget analysis, String? engineMove) builder;
-  final void Function(String fen, List<String> moves)? onUseLine;
+class _ReviewSummary extends StatelessWidget {
+  const _ReviewSummary({required this.game, required this.note, required this.canEditNote, required this.onNote});
+  final PgnGame game;
+  final String note;
+  final bool canEditNote;
+  final VoidCallback onNote;
+
   @override
-  State<StockfishPanel> createState() => _StockfishPanelState();
+  Widget build(BuildContext context) => Card.filled(child: Padding(padding: const EdgeInsets.all(16),
+    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text('${game.white} – ${game.black}', style: Theme.of(context).textTheme.titleMedium),
+      Text('${game.event} · ${game.result}'),
+      if (note.isNotEmpty) ...[const Divider(), SelectableText(note)],
+      TextButton.icon(onPressed: canEditNote ? onNote : null,
+        icon: const ExcludeSemantics(child: Icon(Icons.sticky_note_2_outlined)),
+        label: Text(note.isEmpty ? 'Añadir nota personal' : 'Editar nota personal')),
+    ]),
+  ));
 }
 
-class _StockfishPanelState extends State<StockfishPanel> {
-  Stockfish? _engine;
-  StreamSubscription<String>? _output;
-  String _status = 'Analiza la posición actual con Stockfish.';
-  final Map<int, EngineLine> _lines = {};
-  AppSettings? _settings;
-  (int, int, int)? _configuration;
-  bool _enabled = false;
-  bool _preferenceLoaded = false;
-  int _generation = 0;
-  bool _searchSent = false;
-  bool _settingsReady = false;
-  int _seconds = 3;
-  int _skill = 20;
-  int _variations = 1;
+class _ReviewNoteDialog extends StatefulWidget {
+  const _ReviewNoteDialog({required this.initial});
+  final String initial;
+  @override
+  State<_ReviewNoteDialog> createState() => _ReviewNoteDialogState();
+}
+
+class _ReviewNoteDialogState extends State<_ReviewNoteDialog> {
+  late final _controller = TextEditingController(text: widget.initial);
+  @override
+  void dispose() { _controller.dispose(); super.dispose(); }
 
   @override
-  void initState() {
-    super.initState();
-    _loadPreference();
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _settings = SettingsScope.maybeOf(context);
-    final settings = _settings;
-    if (settings == null) return;
-    final configuration = (settings.analysisSeconds, settings.skillLevel, settings.variations);
-    if (_configuration != null && _configuration != configuration && _enabled) {
-      _stop();
-      _lines.clear();
-      if (widget.available) _start();
-    }
-    _configuration = configuration;
-  }
-
-  Future<void> _loadPreference() async {
-    final prefs = await SharedPreferences.getInstance();
-    if (!mounted) return;
-    setState(() {
-      _enabled = prefs.getBool('stockfish_enabled') ?? false;
-      _preferenceLoaded = true;
-    });
-    if (_enabled && widget.available) _start();
-  }
-
-  void _stop() {
-    _generation++;
-    _engine?.state.removeListener(_onEngineState);
-    _output?.cancel();
-    _output = null;
-    _engine?.dispose();
-    _engine = null;
-    _searchSent = false;
-    _settingsReady = false;
-  }
-
-  Future<void> _setEnabled(bool value) async {
-    setState(() {
-      _enabled = value;
-      _lines.clear();
-      _status = value ? 'Iniciando motor…' : 'Motor desactivado';
-    });
-    if (value) {
-      _start();
-    } else {
-      _stop();
-    }
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool('stockfish_enabled', value);
-  }
-
-  @override
-  void didUpdateWidget(covariant StockfishPanel oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (_enabled && (oldWidget.position.fen != widget.position.fen || oldWidget.available != widget.available)) {
-      _stop();
-      _lines.clear();
-      if (widget.available) _start();
-    }
-  }
-
-  Future<void> _start() async {
-    final generation = ++_generation;
-    _status = 'Iniciando motor…';
-    try {
-      final engine = Stockfish();
-      _engine = engine;
-      _output = engine.stdout.listen((line) {
-        if (generation == _generation) _handleLine(line);
-      }, onError: (_) {
-        if (mounted && generation == _generation) setState(() => _status = 'No se pudo leer la respuesta del motor.');
-      });
-      engine.state.addListener(_onEngineState);
-      final prefs = await SharedPreferences.getInstance();
-      if (!mounted || generation != _generation) return;
-      _seconds = _settings?.analysisSeconds ?? (prefs.getInt('analysis_seconds') ?? 3);
-      _skill = _settings?.skillLevel ?? (prefs.getInt('stockfish_skill') ?? 20).clamp(0, 20);
-      _variations = _settings?.variations ?? (prefs.getInt('stockfish_variations') ?? 1).clamp(1, 5);
-      _settingsReady = true;
-      _onEngineState();
-    } catch (_) {
-      if (mounted && generation == _generation) setState(() => _status = 'No se pudo iniciar Stockfish en este dispositivo.');
-    }
-  }
-
-  void _onEngineState() {
-    final engine = _engine;
-    if (engine == null || !mounted) return;
-    if (engine.state.value == StockfishState.ready && !_searchSent && _settingsReady) {
-      _searchSent = true;
-      engine.stdin = 'uci';
-      engine.stdin = 'setoption name Skill Level value $_skill';
-      engine.stdin = 'setoption name MultiPV value $_variations';
-      engine.stdin = 'isready';
-      engine.stdin = 'position fen ${widget.position.fen}';
-      engine.stdin = 'go movetime ${_seconds * 1000}';
-      setState(() => _status = 'Analizando…');
-    } else if (engine.state.value == StockfishState.error) {
-      setState(() => _status = 'Stockfish no pudo iniciarse en este dispositivo.');
-    }
-  }
-
-  void _handleLine(String line) {
-    if (!mounted) return;
-    if (line.startsWith('info ') && line.contains(' pv ')) {
-      final parsed = EngineLine.parse(line, widget.position);
-      if (parsed != null && parsed.index <= _variations) {
-        setState(() => _lines[parsed.index] = parsed);
-      }
-    } else if (line.startsWith('bestmove')) {
-      setState(() => _status = 'Análisis terminado');
-    }
-  }
-
-  @override
-  void dispose() {
-    _stop();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final toggle = IconButton(
-      tooltip: _enabled ? 'Desactivar Stockfish' : 'Activar Stockfish',
-      isSelected: _enabled,
-      onPressed: _preferenceLoaded ? () => _setEnabled(!_enabled) : null,
-      icon: const Icon(Icons.psychology_outlined),
-      selectedIcon: Icon(Icons.psychology, color: Theme.of(context).colorScheme.primary),
-    );
-    final lines = _lines.values.toList()..sort((a, b) => a.index.compareTo(b.index));
-    final theme = Theme.of(context);
-    final analysis = !_enabled ? const SizedBox.shrink() : Card(
-      elevation: 0,
-      color: theme.colorScheme.surfaceContainerHighest,
-      child: Padding(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          if (lines.isEmpty) Semantics(liveRegion: true, child: Text(_status)),
-          for (final line in lines) ...[
-            if (line.index != lines.first.index) const Divider(height: 12),
-            EngineVariationView(
-              key: ValueKey('${widget.position.fen}:${line.index}'),
-              line: line,
-              onUseLine: widget.onUseLine == null ? null :
-                () => widget.onUseLine!(widget.position.fen, List.of(line.uci)),
-            ),
-          ],
-          if (lines.isNotEmpty && (_status.startsWith('No se') || _status.startsWith('Stockfish no')))
-            Semantics(liveRegion: true, child: Text(_status)),
-        ])),
-    );
-    final best = _lines[1];
-    return widget.builder(context, toggle, analysis,
-      _enabled && (_settings?.showBestMove ?? true) && best != null ? best.uci.first : null);
-  }
+  Widget build(BuildContext context) => AlertDialog(scrollable: true, title: const Text('Nota personal'),
+    content: TextField(controller: _controller, minLines: 3, maxLines: 8,
+      textCapitalization: TextCapitalization.sentences, keyboardType: TextInputType.multiline,
+      decoration: const InputDecoration(labelText: 'Nota', helperText: 'Solo en este dispositivo')),
+    actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancelar')),
+      FilledButton(onPressed: () => Navigator.pop(context, _controller.text.trim()), child: const Text('Aplicar'))]);
 }

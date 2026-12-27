@@ -4,8 +4,9 @@ import '../../models/pgn_database.dart';
 import '../board/game_editor.dart';
 
 class CreateGameScreen extends StatefulWidget {
-  const CreateGameScreen({this.game, this.onSave, super.key});
+  const CreateGameScreen({this.game, this.onSave, this.metadataOnly = false, super.key});
   final PgnGame? game;
+  final bool metadataOnly;
   final Future<void> Function(Map<String, String>)? onSave;
 
   @override
@@ -30,8 +31,8 @@ class _CreateGameScreenState extends State<CreateGameScreen> {
   void initState() {
     super.initState();
     final game = widget.game;
-    _editingMetadata = game == null;
-    _hasBoard = game != null;
+    _editingMetadata = game == null || widget.metadataOnly;
+    _hasBoard = game != null && !widget.metadataOnly;
     if (game != null) {
       _white.text = game.white;
       _black.text = game.black;
@@ -137,11 +138,12 @@ class _CreateGameScreenState extends State<CreateGameScreen> {
               onChanged: (value) { if (value != null) setState(() => _result = value); },
             ),
             const SizedBox(height: 24),
-            FilledButton(onPressed: _continueToBoard, child: Text(_hasBoard ? 'Aplicar' : 'Continuar al tablero')),
+            FilledButton(onPressed: widget.metadataOnly ? _save : _continueToBoard,
+              child: Text(widget.metadataOnly || _hasBoard ? 'Aplicar' : 'Continuar al tablero')),
             if (_hasBoard) TextButton(onPressed: _cancelMetadata, child: const Text('Cancelar')),
           ]),
         ),
-        ListView(padding: const EdgeInsets.all(8), children: [
+        if (!widget.metadataOnly) ListView(padding: const EdgeInsets.all(8), children: [
           if (_saveFailed) Semantics(liveRegion: true,
             child: const Text('No se pudo guardar. Tu borrador sigue abierto; vuelve a intentarlo.')),
           if (_saving) const LinearProgressIndicator(semanticsLabel: 'Guardando partida'),

@@ -57,6 +57,11 @@ class SettingsScreen extends StatelessWidget {
             onChanged: (value) { if (value != null) settings.setAccent(value); },
           ),
           const _SettingsSection('Stockfish'),
+          SwitchListTile(contentPadding: EdgeInsets.zero,
+            title: const Text('Análisis infinito'),
+            subtitle: const Text('Un hilo, solo con el tablero visible'),
+            secondary: const ExcludeSemantics(child: Icon(Icons.all_inclusive)),
+            value: settings.infiniteAnalysis, onChanged: settings.setInfiniteAnalysis),
           DropdownButtonFormField<int>(
             initialValue: settings.analysisSeconds,
             isExpanded: true,
@@ -64,7 +69,7 @@ class SettingsScreen extends StatelessWidget {
               prefixIcon: ExcludeSemantics(child: Icon(Icons.timer_outlined))),
             items: [for (final seconds in AppSettings.durations)
               DropdownMenuItem(value: seconds, child: Text('$seconds s'))],
-            onChanged: (value) { if (value != null) settings.setSeconds(value); },
+            onChanged: settings.infiniteAnalysis ? null : (value) { if (value != null) settings.setSeconds(value); },
           ),
           const SizedBox(height: 12),
           DropdownButtonFormField<int>(

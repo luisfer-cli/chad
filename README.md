@@ -18,11 +18,13 @@ CHAD organiza partidas en bases SQLite `.chad`. PGN es el formato de intercambio
 
 ## Tablero
 
-En horizontal, el tablero y el panel de análisis se muestran en paralelo. **Anterior** y **Siguiente** están juntos en la barra inferior del panel y no se mueven al desplazar las jugadas o Stockfish. Las herramientas para girar y marcar el tablero tienen su propia fila. Si hay varias continuaciones, **Elegir variante** permite cambiar de rama sin buscarla en el árbol.
+En horizontal, el tablero y el panel de análisis se muestran en paralelo. **Anterior** y **Siguiente** están juntos en la barra inferior del panel y no se mueven al desplazar las jugadas o Stockfish. La lista sigue la jugada activa y el código ECO ocupa un espacio fijo encima del tablero. Desde una base se abre la partida directamente en edición: las jugadas, variantes, anotaciones y cabeceras forman un borrador hasta pulsar **Guardar cambios**. Las notas personales se guardan por separado.
+
+En **Ajustes → Stockfish → Análisis infinito**, el motor sigue buscando en la posición actual con un hilo y una tabla de transposición de 32 MiB. El análisis de posición se detiene si el tablero se oculta o la app pasa a segundo plano. El análisis de partidas completas sigue usando un tiempo fijo por posición.
 
 ## Biblioteca y limitaciones actuales
 
-- La biblioteca abre varias bases en pestañas y conserva la selección, el jugador y los filtros al cambiar de pestaña. En ventanas amplias, el catálogo queda al lado de las partidas. «Importar PGN» crea directamente una base indexada. Los PGN de la biblioteca anterior se convierten al abrirlos, sin tocar el original.
+- La biblioteca abre varias bases en pestañas y conserva la selección, el jugador y los filtros al cambiar de pestaña. Las pestañas se cierran desde **Administrar pestañas** y la paginación muestra el rango dentro del listado actual. En ventanas amplias, el catálogo queda al lado de las partidas. «Importar PGN» crea directamente una base indexada. Los PGN de la biblioteca anterior se convierten al abrirlos, sin tocar el original.
 - Selecciona partidas y usa **Copiar** o **Mover**, o mantenlas pulsadas y arrástralas a otra pestaña o base del catálogo para **copiar**. «Gestionar base» permite renombrar, duplicar, combinar evitando duplicados exactos, exportar y enviar a la papelera. Las partidas retiradas se pueden recuperar. Un traslado exige que SQLite pueda confirmar de forma atómica en las dos bases.
 - **Jugadores** muestra un directorio alfabético con búsqueda por prefijo y conteo de partidas de ambos colores. Al elegir un jugador se filtra la pestaña; desde ahí puede unificarse su nombre. La vista también admite filtro por resultado, estadísticas de resultados, etiquetas y detección de duplicados exactos.
 - El explorador de aperturas y la búsqueda desde el tablero usan el índice persistente de posiciones. La primera consulta construye el índice completo e incluye variantes; puede tardar y usar más disco que el PGN. Las ediciones actualizan las posiciones de la partida afectada, y al añadir partidas solo se indexa el tramo nuevo.
@@ -50,6 +52,8 @@ flutter pub get
 flutter run
 flutter build apk --release
 ```
+
+El SVG original del icono de CHAD está en [`assets/branding/chad-launcher.svg`](assets/branding/chad-launcher.svg); Android usa los recursos vectoriales `chad_launcher`.
 
 Las piezas de ajedrez son el conjunto Cburnett, de Colin M. L. Burnett, distribuido bajo CC BY-SA 3.0. La atribución y el texto de la licencia se incluyen en `assets/pieces/cburnett/NOTICE.txt` y `LICENSE.txt`.
 

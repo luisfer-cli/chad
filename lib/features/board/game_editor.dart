@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:dartchess/dartchess.dart' as chess;
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 import 'package:flutter/semantics.dart';
 
 import '../../models/board_annotations.dart';
@@ -74,11 +75,12 @@ class _GameEditorState extends State<GameEditor> {
   final List<_EditorSnapshot> _history = [];
   int _historyIndex = 0;
   int _treeRevision = 0;
+  late final bool Function(String, List<String>) _lineHandler = _addEngineLine;
 
   @override
   void initState() {
     super.initState();
-    widget.controller?._addLine = _addEngineLine;
+    widget.controller?._addLine = _lineHandler;
     try {
       final parsed = chess.PgnGame.parsePgn(widget.initialPgn ?? '');
       _game = chess.PgnGame(headers: parsed.headers, moves: parsed.moves,
@@ -111,14 +113,18 @@ class _GameEditorState extends State<GameEditor> {
   void didUpdateWidget(covariant GameEditor oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.controller != widget.controller) {
-      oldWidget.controller?._addLine = null;
-      widget.controller?._addLine = _addEngineLine;
+      _detachController(oldWidget.controller);
+      widget.controller?._addLine = _lineHandler;
     }
+  }
+
+  void _detachController(GameEditorController? controller) {
+    if (identical(controller?._addLine, _lineHandler)) controller?._addLine = null;
   }
 
   @override
   void dispose() {
-    widget.controller?._addLine = null;
+    _detachController(widget.controller);
     _dismissPalette();
     super.dispose();
   }
@@ -229,17 +235,9 @@ class _GameEditorState extends State<GameEditor> {
       if (text.isNotEmpty) comments.add((i, text));
     }
     if (comments.isEmpty) return;
-    final edit = await showDialog<int>(context: context, builder: (context) => AlertDialog(
-      title: const Text('Comentarios'),
-      content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
-        for (final (index, text) in comments) ListTile(
-          title: Text(text),
-          trailing: widget.readOnly || _invalid ? null : IconButton(
-            tooltip: 'Editar comentario', icon: const Icon(Icons.edit_outlined),
-            onPressed: () => Navigator.pop(context, index)),
-        ),
-      ])),
-      actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cerrar'))],
+    final edit = await showDialog<int>(context: context, builder: (_) => _PositionComments(
+      position: _current.parent == null ? 'Posición inicial' : _moveText(_current),
+      comments: comments, editable: !widget.readOnly && !_invalid,
     ));
     if (mounted && edit != null) await _editComment(edit);
   }
@@ -521,9 +519,10 @@ class _GameEditorState extends State<GameEditor> {
       status: _PositionStatus(turn: _current.position.turn, move: previous == null ? null : _moveText(_current)),
       board: _EditorBoard(position: _current.position, flipped: _flipped, selected: _selected,
         legalTargets: legalTargets, shapes: shapes, suggestedMove: engineMove, onSquare: editable ? _tap : null),
-      details: _EditorDetails(positions: [
+      eco: EcoLabel(positions: [
         for (_Node? node = _current; node != null; node = node.parent) node.position,
-      ], moveTree: _MoveTreePanel(root: _root, current: _current, revision: _treeRevision,
+      ]),
+      details: _EditorDetails(moveTree: _MoveTreePanel(root: _root, current: _current, revision: _treeRevision,
         moveText: _moveText, onSelect: _go, hideFuture: _hideFuture, onActions: editable ? _moveActions : null),
         analysis: _hideFuture ? null : widget.analysis),
     );
@@ -558,7 +557,7 @@ class _AnnotationPalette extends StatelessWidget {
   );
 }
 
-class _MoveTreePanel extends StatelessWidget {
+class _MoveTreePanel extends StatefulWidget {
   const _MoveTreePanel({required this.root, required this.current, required this.revision,
     required this.moveText, required this.onSelect, required this.hideFuture, this.onActions});
   final _Node root, current;
@@ -569,14 +568,53 @@ class _MoveTreePanel extends StatelessWidget {
   final ValueChanged<_Node>? onActions;
 
   @override
+  State<_MoveTreePanel> createState() => _MoveTreePanelState();
+}
+
+class _MoveTreePanelState extends State<_MoveTreePanel> {
+  final _scroll = ScrollController();
+  BuildContext? _activeContext;
+
+  @override
+  void initState() { super.initState(); _revealActive(); }
+
+  @override
+  void didUpdateWidget(covariant _MoveTreePanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.current != widget.current || oldWidget.revision != widget.revision ||
+        oldWidget.hideFuture != widget.hideFuture) _revealActive();
+  }
+
+  void _revealActive() => WidgetsBinding.instance.addPostFrameCallback((_) {
+    final anchor = _activeContext;
+    if (!mounted || anchor == null || !anchor.mounted || !_scroll.hasClients) return;
+    final target = anchor.findRenderObject();
+    if (target == null || !target.attached) return;
+    final viewport = RenderAbstractViewport.maybeOf(target);
+    if (viewport == null) return;
+    final top = viewport.getOffsetToReveal(target, 0).offset;
+    final bottom = viewport.getOffsetToReveal(target, 1).offset;
+    final old = _scroll.offset;
+    final next = top < old ? top : bottom > old ? bottom : old;
+    final offset = next.clamp(_scroll.position.minScrollExtent, _scroll.position.maxScrollExtent).toDouble();
+    if (offset != old) _scroll.jumpTo(offset);
+  });
+
+  @override
+  void dispose() { _scroll.dispose(); super.dispose(); }
+
+  @override
   Widget build(BuildContext context) {
+    final root = widget.root, current = widget.current;
+    final hideFuture = widget.hideFuture, onActions = widget.onActions;
     final path = <_Node>{};
     for (var node = current; node.parent != null; node = node.parent!) {
       path.add(node);
     }
     final items = <Widget>[
       _TreeMoveButton(fullLabel: 'Inicio', icon: Icons.first_page,
-        selected: identical(root, current), onTap: () => onSelect(root)),
+        onAnchor: identical(root, current) ? (context) => _activeContext = context : null,
+        selected: identical(root, current), onTap: () => widget.onSelect(root)),
     ];
 
     void addLine(_Node node, {bool variation = false}) {
@@ -585,15 +623,16 @@ class _MoveTreePanel extends StatelessWidget {
       while (true) {
         if (hideFuture && !path.contains(node)) break;
         final white = node.parent!.position.turn == chess.Side.white;
-        final full = moveText(node);
+        final full = widget.moveText(node);
         final label = white || first ? full : full.substring(full.indexOf(' ') + 1);
         final move = node;
-        items.add(_TreeMoveButton(label: label, fullLabel: full,
+        items.add(_TreeMoveButton(key: ObjectKey(move), label: label, fullLabel: full,
+          onAnchor: identical(move, current) ? (context) => _activeContext = context : null,
           selected: identical(move, current), onTap: () {
             if (identical(move, current) && onActions != null) {
               onActions!(move);
             } else {
-              onSelect(move);
+              widget.onSelect(move);
             }
           },
           onLongPress: onActions == null ? null : () => onActions!(move)));
@@ -620,7 +659,7 @@ class _MoveTreePanel extends StatelessWidget {
       }
     }
     return Semantics(label: 'Árbol de jugadas', child: SingleChildScrollView(
-      key: const ValueKey('move-tree-list'),
+      key: const ValueKey('move-tree-list'), controller: _scroll,
       child: Padding(padding: const EdgeInsets.all(4),
         child: Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: items)),
     ));
@@ -629,16 +668,19 @@ class _MoveTreePanel extends StatelessWidget {
 
 class _TreeMoveButton extends StatelessWidget {
   const _TreeMoveButton({this.label, this.icon, required this.fullLabel, required this.selected,
-    required this.onTap, this.onLongPress});
+    required this.onTap, this.onLongPress, this.onAnchor, super.key});
   final String? label;
   final IconData? icon;
   final String fullLabel;
   final bool selected;
   final VoidCallback onTap;
   final VoidCallback? onLongPress;
+  final ValueChanged<BuildContext>? onAnchor;
 
   @override
-  Widget build(BuildContext context) => Semantics(
+  Widget build(BuildContext context) {
+    onAnchor?.call(context);
+    return Semantics(
     button: true, selected: selected, label: fullLabel,
     hint: onLongPress == null ? null : selected
       ? 'Pulsa para ver opciones de la jugada' : 'Mantén pulsado para ver opciones',
@@ -659,7 +701,38 @@ class _TreeMoveButton extends StatelessWidget {
         ),
       ),
     ),
-  );
+    );
+  }
+}
+
+class _PositionComments extends StatelessWidget {
+  const _PositionComments({required this.position, required this.comments, required this.editable});
+  final String position;
+  final List<(int, String)> comments;
+  final bool editable;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return AlertDialog(scrollable: true,
+      title: Text('Comentarios · $position'),
+      content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        for (final (index, text) in comments) Card.filled(
+          child: Padding(padding: const EdgeInsetsDirectional.fromSTEB(16, 12, 12, 12), child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start, children: [
+              SelectableText(text, style: theme.textTheme.bodyLarge),
+              if (editable) Align(alignment: AlignmentDirectional.centerEnd, child: TextButton.icon(
+                onPressed: () => Navigator.pop(context, index),
+                icon: const ExcludeSemantics(child: Icon(Icons.edit_outlined)),
+                label: const Text('Editar comentario'),
+              )),
+            ],
+          )),
+        ),
+      ]),
+      actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cerrar'))],
+    );
+  }
 }
 
 class _CommentDialog extends StatefulWidget {

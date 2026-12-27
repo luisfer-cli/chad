@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:chad/main.dart';
 import 'package:chad/features/board/chess_board.dart';
+import 'package:chad/models/pgn_database.dart';
 import 'package:chad/services/pgn_offset_index.dart';
 import 'package:chad/services/sqlite_game_archive.dart';
 import 'package:chad/services/database_store.dart';
@@ -15,20 +16,29 @@ class _NavigationStore extends DatabaseStore {
   static const second = RecentDatabase(name: 'Archivo Dos', path: '/dos.chad', isNative: true);
   final opens = <String>[];
   final transfers = <(String, String, Set<int>, bool)>[];
+  final saved = <String>[];
   @override
   Future<List<RecentDatabase>> recentSummaries({bool includeNative = false}) async =>
     includeNative ? [first, second] : [];
   @override
   SqliteGameArchive openArchive(RecentDatabase database) {
     opens.add(database.path);
-    return _NavigationArchive(database.path, database == first ? 'Ana' : 'Beto', transfers);
+    return _NavigationArchive(database.path, database == first ? 'Ana' : 'Beto', transfers, saved);
   }
 }
 
 class _NavigationArchive extends SqliteGameArchive {
-  _NavigationArchive(super.filename, this.playerName, this.transfers);
+  _NavigationArchive(super.filename, this.playerName, this.transfers, this.saved);
   final String playerName;
   final List<(String, String, Set<int>, bool)> transfers;
+  final List<String> saved;
+  @override
+  Future<PgnGame> readGame(int ordinal) async => PgnGame.parseAll(
+    '[Event "Torneo"]\n[White "$playerName"]\n[Black "Rival"]\n\n1. e4 *').single;
+  @override
+  Future<void> updateGame(int ordinal, {required String expectedRaw, required String replacement}) async {
+    saved.add(replacement);
+  }
   @override
   Future<int> transferTo(SqliteGameArchive destination, {Set<int>? ids,
       bool move = false, bool skipDuplicates = false}) async {
@@ -132,6 +142,30 @@ void main() {
     expect(find.text('1 seleccionada'), findsOneWidget);
     expect(find.byTooltip('Copiar selección'), findsOneWidget);
     expect(find.byTooltip('Mover selección'), findsOneWidget);
+  });
+
+  testWidgets('abrir una partida permite editar y guardar sin un botón de lápiz', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final store = _NavigationStore();
+    await tester.pumpWidget(ChadApp(databaseStore: store));
+    await advanceUi(tester);
+    await tester.tap(find.text('Archivo Uno'));
+    await advanceUi(tester);
+    expect(find.text('1–1'), findsOneWidget);
+    expect(find.byTooltip('Editar Ana – Rival'), findsNothing);
+    await tester.tap(find.text('Ana – Rival'));
+    await advanceUi(tester);
+    await tester.tap(find.bySemanticsLabel('d2, peón blanco'));
+    await advanceUi(tester);
+    await tester.tap(find.bySemanticsLabel('d4, vacía, destino legal'));
+    await advanceUi(tester);
+    await tester.tap(find.byTooltip('Guardar cambios'));
+    await advanceUi(tester);
+    expect(store.saved.single, contains('d4'));
+    expect(find.text('Cambios guardados.'), findsOneWidget);
   });
 
   testWidgets('arrastrar a otra pestaña copia sin mover la partida', (tester) async {

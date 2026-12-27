@@ -4,10 +4,11 @@ import 'engine_line.dart';
 
 /// Shows a compact preview without changing the engine's complete line.
 class EngineVariationView extends StatefulWidget {
-  const EngineVariationView({required this.line, this.onUseLine, super.key});
+  const EngineVariationView({required this.line, this.onUseLine, this.useLineLabel, super.key});
 
   final EngineLine line;
   final VoidCallback? onUseLine;
+  final String? useLineLabel;
 
   @override
   State<EngineVariationView> createState() => _EngineVariationViewState();
@@ -48,7 +49,7 @@ class _EngineVariationViewState extends State<EngineVariationView> {
           ),
         ),
         if (widget.onUseLine != null) IconButton(
-          tooltip: 'Añadir variante ${line.index} al repertorio',
+          tooltip: widget.useLineLabel ?? 'Añadir variante ${line.index} al repertorio',
           onPressed: widget.onUseLine,
           icon: const Icon(Icons.playlist_add),
         ),
