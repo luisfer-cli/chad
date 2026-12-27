@@ -20,12 +20,12 @@ class ArchiveOperationCancelled implements Exception {
 /// One independent database. PGN is the payload of a row, not the container:
 /// edits and queries do not have to rewrite or parse any other game.
 class SqliteGameArchive {
-  SqliteGameArchive(this.filename, {DatabaseFactory? factory})
-      : _factory = factory ?? databaseFactory;
+  SqliteGameArchive(this.filename, {DatabaseFactory? factory}) : _providedFactory = factory;
 
   static const extension = '.chad';
   final String filename;
-  final DatabaseFactory _factory;
+  final DatabaseFactory? _providedFactory;
+  DatabaseFactory get _factory => _providedFactory ?? databaseFactory;
   Future<Database>? _opening;
 
   Future<Database> get _db => _opening ??= _factory.openDatabase(filename,

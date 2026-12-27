@@ -230,10 +230,11 @@ class _WorkspaceHomeState extends State<WorkspaceHome> {
           if (_message case final message?) WorkspaceNotice(message, action: _undo == null ? null :
             TextButton(onPressed: () { final undo = _undo; if (undo != null) unawaited(_run('Restaurando…', undo)); },
               child: const Text('Deshacer'))),
-          Expanded(child: rail ? Row(children: [
-            _WorkspaceRail(section: _section, onSection: (section) => setState(() => _section = section)),
-            Expanded(child: sections),
-          ]) : sections),
+          Expanded(child: Row(children: [
+            if (rail) _WorkspaceRail(section: _section, onSection: (section) => setState(() => _section = section)),
+            // Preserve the board and open tabs when the navigation changes on rotation.
+            Expanded(key: const ValueKey('workspace-sections'), child: sections),
+          ])),
         ])),
         bottomNavigationBar: rail ? null : NavigationBar(selectedIndex: _section,
           onDestinationSelected: (section) => setState(() => _section = section), destinations: const [
