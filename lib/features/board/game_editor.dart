@@ -586,8 +586,14 @@ class _MoveTreePanelState extends State<_MoveTreePanel> {
   }
 
   void _revealActive() => WidgetsBinding.instance.addPostFrameCallback((_) {
+    if (!mounted || !_scroll.hasClients) return;
+    if (identical(widget.current, widget.root)) {
+      final start = _scroll.position.minScrollExtent;
+      if (_scroll.offset != start) _scroll.jumpTo(start);
+      return;
+    }
     final anchor = _activeContext;
-    if (!mounted || anchor == null || !anchor.mounted || !_scroll.hasClients) return;
+    if (anchor == null || !anchor.mounted) return;
     final target = anchor.findRenderObject();
     if (target == null || !target.attached) return;
     final viewport = RenderAbstractViewport.maybeOf(target);
