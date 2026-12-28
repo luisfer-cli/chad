@@ -354,8 +354,9 @@ class _GameEditorState extends State<GameEditor> {
     final String? updated;
     try { updated = transform(before.pgn); }
     catch (_) { return false; }
-    if (updated == null || updated == before.pgn) return false;
-    setState(() => _loadSnapshot(_EditorSnapshot(updated, before.path)));
+    final patched = updated;
+    if (patched == null || patched == before.pgn) return false;
+    setState(() => _loadSnapshot(_EditorSnapshot(patched, before.path)));
     widget.onPositionChanged?.call(_current.position);
     _notifyChanged();
     return true;
