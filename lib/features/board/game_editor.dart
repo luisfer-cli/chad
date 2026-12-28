@@ -84,8 +84,15 @@ class _GameEditorState extends State<GameEditor> {
     super.initState();
     widget.controller?._addLine = _lineHandler;
     try {
-      final parsed = chess.PgnGame.parsePgn(widget.initialPgn ?? '');
-      _game = chess.PgnGame(headers: parsed.headers, moves: parsed.moves,
+      final source = widget.initialPgn ?? '';
+      final parsed = chess.PgnGame.parsePgn(source);
+      final headers = Map<String, String>.of(parsed.headers);
+      // dartchess can miss a draw in the movetext when there is no Result tag.
+      if (headers['Result'] == '*' && source.contains('1/2-1/2') &&
+          PgnGame.parseAll(source).firstOrNull?.result == '1/2-1/2') {
+        headers['Result'] = '1/2-1/2';
+      }
+      _game = chess.PgnGame(headers: headers, moves: parsed.moves,
         comments: List.of(parsed.comments));
       _root = _Node(chess.PgnGame.startingPosition(_game.headers), _game.moves);
       _loadChildren(_root);
