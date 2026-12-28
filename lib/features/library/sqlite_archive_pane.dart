@@ -5,12 +5,18 @@ import 'package:flutter/material.dart';
 
 import '../../models/pgn_database.dart';
 import '../../services/database_store.dart';
+import '../../services/duplicate_pgn_merge.dart';
+import '../../services/full_game_analysis.dart' show FullGameSpeed;
+import '../../services/full_game_analysis_queue.dart';
+import '../../services/saved_archive_filters.dart';
 import '../../services/pgn_offset_index.dart';
 import '../../services/sqlite_game_archive.dart';
 import '../analysis/game_review_screen.dart';
 import '../analysis/opening_explorer_screen.dart';
 import '../analysis/opening_reference_results.dart';
 import 'archive_position_panel.dart';
+import 'archive_saved_filters_dialog.dart';
+import 'duplicate_merge_screen.dart';
 import 'create_game_screen.dart';
 import 'workspace_controls.dart';
 
@@ -59,6 +65,8 @@ class _SqliteArchivePaneState extends State<SqliteArchivePane> {
   bool _selecting = false, _committing = false;
   String? _message;
   Set<int> _undo = {};
+  ArchiveMergeUndo? _mergeUndo;
+  bool get _hasFilters => _player != null || _result != null || _fen != null;
 
   chess.Position get _boardPosition => _trail[_positionIndex];
 
@@ -127,9 +135,13 @@ class _SqliteArchivePaneState extends State<SqliteArchivePane> {
     } finally { await _finish(); }
   }
 
-  Future<void> _commit(Future<void> Function() change) async {
+  Future<void> _commit(Future<void> Function() change, {bool resetUndo = true}) async {
     if (_committing || widget.externalBusy) return;
-    setState(() { _committing = true; _message = null; });
+    setState(() {
+      _committing = true;
+      _message = null;
+      if (resetUndo) { _undo = {}; _mergeUndo = null; }
+    });
     _running++;
     try { await change(); }
     catch (_) { if (mounted) setState(() => _message = 'No se pudo completar la operación. Vuelve a intentarlo.'); }
@@ -267,7 +279,7 @@ class _SqliteArchivePaneState extends State<SqliteArchivePane> {
     if (!mounted) return;
     setState(() { _undo = {}; _message = 'Partidas restauradas.'; });
     await _load();
-  });
+  }, resetUndo: false);
 
   Future<void> _stats() => _commit(() async {
     final fen = _fen, player = _player, result = _result;
@@ -339,6 +351,86 @@ class _SqliteArchivePaneState extends State<SqliteArchivePane> {
     if (duplicates.isNotEmpty) await _load();
   });
 
+  Future<void> _savedFilters() => _commit(() async {
+    final store = SavedArchiveFilters(widget.database.path);
+    final filters = await store.load();
+    if (!mounted) return;
+    final choice = await showDialog<ArchiveFilterChoice>(context: context, builder: (_) =>
+      ArchiveSavedFiltersDialog(filters: filters, canSave: _hasFilters));
+    if (!mounted || choice == null) return;
+    switch (choice.action) {
+      case ArchiveFilterAction.save:
+        final name = await showDialog<String>(context: context, builder: (_) => const WorkspaceNameDialog(title: 'Guardar filtro'));
+        if (!mounted || name == null) return;
+        await store.save(SavedArchiveFilter(name, player: _player, result: _result, fen: _fen));
+        if (mounted) setState(() => _message = 'Filtro guardado.');
+      case ArchiveFilterAction.apply:
+        final selected = choice.filter!;
+        setState(() {
+          _player = selected.player;
+          _result = selected.result;
+          if (selected.fen == null) { _fen = null; } else { _setExternalPosition(selected.fen); }
+          _selection.clear();
+          _selecting = false;
+        });
+        await _load();
+      case ArchiveFilterAction.remove:
+        await store.remove(choice.filter!.name);
+        if (mounted) setState(() => _message = 'Filtro retirado.');
+    }
+  });
+
+  Future<void> _queueSelection() => _commit(() async {
+    final ids = _selection.toList()..sort();
+    final queue = FullGameAnalysisQueue.instance;
+    if (ids.length > queue.available) {
+      setState(() => _message = 'Espacio en la cola: ${queue.available} partidas.');
+      return;
+    }
+    final speed = await showDialog<FullGameSpeed>(context: context, builder: (_) => const _BatchSpeedDialog());
+    if (!mounted || speed == null) return;
+    final games = <PgnGame>[];
+    for (final id in ids) { games.add(await _archive.readGame(id)); }
+    if (!mounted) return;
+    queue.add(games, speed);
+    setState(() {
+      _selection.clear();
+      _selecting = false;
+      _message = '${games.length} en la cola de Análisis.';
+    });
+  });
+
+  Future<void> _mergeSelected() => _commit(() async {
+    final navigator = Navigator.of(context);
+    final ids = _selection.toList()..sort();
+    if (ids.length != 2) return;
+    final original = await _archive.readGame(ids[0]);
+    final copy = await _archive.readGame(ids[1]);
+    final preview = DuplicateMergePreview.create(original, copy);
+    if (!mounted) return;
+    if (preview == null) {
+      setState(() => _message = 'Las dos copias no coinciden en partida o datos.');
+      return;
+    }
+    final confirmed = await navigator.push<bool>(MaterialPageRoute(builder: (_) => DuplicateMergeScreen(
+      title: '${original.white} – ${original.black}', preview: preview)));
+    if (confirmed != true || !mounted) return;
+    final undo = await _archive.mergeDuplicateGames(keeper: ids[0], duplicate: ids[1],
+      expectedKeeper: original.raw, expectedDuplicate: copy.raw, merged: preview.pgn);
+    if (!mounted) return;
+    setState(() { _mergeUndo = undo; _selection.clear(); _selecting = false; _message = 'Copias fusionadas.'; });
+    await _load();
+  });
+
+  Future<void> _undoMerge() => _commit(() async {
+    final undo = _mergeUndo;
+    if (undo == null) return;
+    await _archive.undoDuplicateMerge(undo);
+    if (!mounted) return;
+    setState(() { _mergeUndo = null; _message = 'Fusión deshecha.'; });
+    await _load();
+  }, resetUndo: false);
+
   void _clearFilters() {
     setState(() { _player = null; _result = null; _fen = null; });
     unawaited(_load());
@@ -346,7 +438,7 @@ class _SqliteArchivePaneState extends State<SqliteArchivePane> {
 
   @override
   Widget build(BuildContext context) {
-    final filtered = _player != null || _result != null || _fen != null;
+    final filtered = _hasFilters;
     final loaded = _state is _Loaded<_BrowserPage>;
     final locked = _committing || widget.externalBusy;
     return LayoutBuilder(builder: (context, constraints) {
@@ -381,6 +473,7 @@ class _SqliteArchivePaneState extends State<SqliteArchivePane> {
                 PopupMenuItem(value: '0-1', child: Text('Ganan negras')),
                 PopupMenuItem(value: '1/2-1/2', child: Text('Tablas')),
                 PopupMenuItem(value: '*', child: Text('Sin resultado'))]),
+            WorkspaceIcon('Filtros guardados', Icons.bookmark_border, locked ? null : _savedFilters),
             WorkspaceIcon('Estadísticas', Icons.bar_chart_outlined, locked ? null : _stats),
             WorkspaceIcon(wide && _sideOpen ? 'Ocultar tablero lateral' : 'Abrir tablero lateral',
               Icons.view_sidebar_outlined, locked ? null : () => _showPositions(Scaffold.of(context), wide)),
@@ -393,6 +486,12 @@ class _SqliteArchivePaneState extends State<SqliteArchivePane> {
               () => widget.onTransfer(widget.database, Set.of(_selection), move: false, skipDuplicates: false)),
             WorkspaceIcon('Mover selección', Icons.move_to_inbox_outlined, _selection.isEmpty || _committing ? null :
               () => widget.onTransfer(widget.database, Set.of(_selection), move: true, skipDuplicates: false)),
+            if (_state case _Loaded<_BrowserPage>(:final data))
+              WorkspaceIcon('Seleccionar página', Icons.select_all, locked ? null : () => setState(
+                () => _selection.addAll(data.games.map((game) => game.index)))),
+            WorkspaceIcon('Enviar a la cola de análisis', Icons.analytics_outlined,
+              _selection.isEmpty || locked ? null : _queueSelection),
+            WorkspaceIcon('Fusionar dos copias', Icons.merge_type, _selection.length != 2 || locked ? null : _mergeSelected),
             WorkspaceIcon('Etiquetar selección', Icons.label_outline, _selection.isEmpty || _committing ? null : _tag),
             WorkspaceIcon('Retirar selección', Icons.delete_outline, _selection.isEmpty || _committing ? null : _remove),
           ],
@@ -404,8 +503,8 @@ class _SqliteArchivePaneState extends State<SqliteArchivePane> {
         TextButton(onPressed: _clearFilters, child: const Text('Quitar filtros')),
       ])),
       if (_committing) const LinearProgressIndicator(semanticsLabel: 'Actualizando base'),
-      if (_message case final message?) WorkspaceNotice(message, action: _undo.isNotEmpty ?
-        TextButton(onPressed: _committing ? null : _restore, child: const Text('Deshacer')) : null),
+      if (_message case final message?) WorkspaceNotice(message, action: _undo.isNotEmpty || _mergeUndo != null ?
+        TextButton(onPressed: _committing ? null : (_mergeUndo != null ? _undoMerge : _restore), child: const Text('Deshacer')) : null),
       Expanded(child: switch (_state) {
         _Loading<_BrowserPage>() => const LinearProgressIndicator(semanticsLabel: 'Cargando partidas'),
         _LoadError<_BrowserPage>() => WorkspaceNotice('No se pudieron cargar las partidas.',
@@ -442,6 +541,16 @@ class _SqliteArchivePaneState extends State<SqliteArchivePane> {
         }));
     });
   }
+}
+
+class _BatchSpeedDialog extends StatelessWidget {
+  const _BatchSpeedDialog();
+
+  @override
+  Widget build(BuildContext context) => SimpleDialog(title: const Text('Análisis por lote'), children: [
+    for (final speed in FullGameSpeed.values) ListTile(minTileHeight: 48, title: Text(speed.label),
+      onTap: () => Navigator.pop(context, speed)),
+  ]);
 }
 
 class _ArchiveReviewSession extends StatefulWidget {

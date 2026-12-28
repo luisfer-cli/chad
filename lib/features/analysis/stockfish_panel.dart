@@ -301,8 +301,8 @@ class _StockfishResults extends StatelessWidget {
         Expanded(child: lines.isEmpty ? const SizedBox.shrink() : Scrollbar(
           controller: scroll,
           child: ListView.separated(controller: scroll, primary: false,
-            padding: const EdgeInsetsDirectional.only(end: 8, bottom: 8),
-            itemCount: lines.length, separatorBuilder: (_, _) => const Divider(height: 8),
+            padding: const EdgeInsetsDirectional.only(end: 8, bottom: 4),
+            itemCount: lines.length, separatorBuilder: (_, _) => const Divider(height: 1),
             itemBuilder: (context, index) {
               final line = lines[index];
               return EngineVariationView(key: ValueKey(line.index), line: line, useLineLabel: useLineLabel?.call(line.index),

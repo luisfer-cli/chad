@@ -623,6 +623,24 @@ void main() {
     expect(marker, findsNothing);
   });
 
+  testWidgets('un parche de análisis se revierte entero con Deshacer', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final controller = GameEditorController();
+    String? current;
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: SingleChildScrollView(child: GameEditor(
+      initialPgn: pgn, controller: controller, onChanged: (_) {}, onPgnChanged: (raw) => current = raw,
+    )))));
+    expect(controller.applyPgnPatch((raw) => raw.replaceFirst('e4', 'e4 \$2')), isTrue);
+    await tester.pump();
+    expect(chess.PgnGame.parsePgn(current!).moves.children.first.data.nags, contains(2));
+    await _editAction(tester, 'Deshacer');
+    expect(chess.PgnGame.parsePgn(current!).moves.children.first.data.nags ?? [], isEmpty);
+    expect(current, contains('comentario'));
+  });
+
   testWidgets('la navegación no modifica el PGN', (tester) async {
     String? changed;
     await tester.pumpWidget(MaterialApp(home: Scaffold(body: SingleChildScrollView(

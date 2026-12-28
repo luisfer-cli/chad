@@ -15,7 +15,7 @@ void main() {
     await tester.pumpWidget(MaterialApp(home: Scaffold(body: SingleChildScrollView(
       child: EngineVariationView(line: line, onUseLine: () => added = true),
     ))));
-    final full = sans.join(' ');
+    final full = sans.skip(1).join(' ');
     expect(find.text(full), findsNothing);
     final preview = tester.widget<Text>(find.textContaining('…')).data!;
     expect(preview.length, lessThanOrEqualTo(64));
@@ -43,8 +43,8 @@ void main() {
     ))));
     await tester.tap(find.byTooltip('Ampliar variante 1'));
     await tester.pump();
-    expect(find.text(first.san.join(' ')), findsOneWidget);
-    expect(find.text(second.san.join(' ')), findsNothing);
+    expect(find.text(first.san.skip(1).join(' ')), findsOneWidget);
+    expect(find.text(second.san.skip(1).join(' ')), findsNothing);
     expect(find.byTooltip('Ampliar variante 2'), findsOneWidget);
   });
 
@@ -73,7 +73,9 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     const line = EngineLine(index: 2, san: ['e4', 'e5', 'Nf3'], uci: ['e2e4']);
     await tester.pumpWidget(const MaterialApp(home: Scaffold(body: EngineVariationView(line: line))));
-    expect(find.text('e4 e5 Nf3'), findsOneWidget);
+    expect(find.text('e4'), findsOneWidget);
+    expect(find.text('e5 Nf3'), findsOneWidget);
+    expect(find.text('e4 e5 Nf3'), findsNothing);
     expect(find.byTooltip('Ampliar variante 2'), findsNothing);
   });
 }

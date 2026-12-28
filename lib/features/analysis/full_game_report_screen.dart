@@ -1,15 +1,18 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../services/analysis_patch.dart';
 import '../../services/full_game_report.dart';
 import '../board/game_editor.dart';
 import '../board/marked_move_text.dart';
 import '../library/workspace_controls.dart';
 import 'evaluation_chart.dart';
+import 'analysis_annotation_screen.dart';
 
 class FullGameReportScreen extends StatefulWidget {
-  const FullGameReportScreen({required this.report, this.initialPly = 0, super.key});
+  const FullGameReportScreen({required this.report, this.initialPly = 0, this.onApply, super.key});
   final FullGameReport report;
+  final bool Function(AnalysisPatch)? onApply;
   final int initialPly;
 
   @override
@@ -45,6 +48,15 @@ class _FullGameReportScreenState extends State<FullGameReportScreen> {
     }
   }
 
+  Future<void> _chooseAnnotations() async {
+    final messenger = ScaffoldMessenger.of(context);
+    final chosen = await Navigator.of(context).push<List<AnalysisAnnotation>>(MaterialPageRoute(
+      builder: (_) => AnalysisAnnotationScreen(annotations: widget.report.annotations)));
+    if (!mounted || chosen == null || chosen.isEmpty) return;
+    final applied = widget.onApply?.call(AnalysisPatch(widget.report.plan, chosen)) ?? false;
+    messenger.showSnackBar(SnackBar(content: Text(applied ? 'Añadido al borrador' : 'No hay anotaciones nuevas compatibles')));
+  }
+
   Future<void> _copyPgn() async {
     final messenger = ScaffoldMessenger.of(context);
     try {
@@ -58,7 +70,9 @@ class _FullGameReportScreenState extends State<FullGameReportScreen> {
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('Revisión de partida'), actions: [
-      WorkspaceIcon('Copiar PGN anotado', Icons.copy_outlined, _copyPgn),
+      if (widget.onApply != null && widget.report.annotations.isNotEmpty)
+        WorkspaceIcon('Elegir anotaciones para la partida', Icons.playlist_add_check, _chooseAnnotations),
+      WorkspaceIcon('Copiar PGN anotado', Icons.copy_outlined, _copyPgn, order: 1),
     ]),
     body: SafeArea(top: false, child: LayoutBuilder(builder: (context, viewport) => ListView(
       padding: const EdgeInsets.all(8), children: [
@@ -88,10 +102,8 @@ class _ReportPosition extends StatelessWidget {
     final grade = selected?.grade;
     final previousPly = active != null && active > 0 ? active - 1 : null;
     final previous = previousPly != null && previousPly < report.positions.length ? report.positions[previousPly] : null;
-    final hasAlternative = previousPly != null && previous?.bestUci != null &&
-      previous?.bestUci != report.plan.playedMoveAt(previousPly);
-    final from = hasAlternative ? previousPly : active;
-    final line = hasAlternative ? previous : selected;
+    final alternative = previous?.hasAlternative == true ? previous : null;
+    final line = alternative ?? selected;
     final pv = line?.pv ?? const <String>[];
     final best = line?.bestUci;
     final text = Theme.of(context).textTheme;
@@ -108,11 +120,13 @@ class _ReportPosition extends StatelessWidget {
           ]),
           if (pv.isNotEmpty) ...[
             const SizedBox(height: 6),
-            Text(hasAlternative ? 'Mejor alternativa' : 'Mejor continuación', style: text.labelLarge),
-            Text(pv.join(' ')),
-            if (from != null && best != null && report.plan.playedMoveAt(from) != null)
-              TextButton.icon(onPressed: () => onFollow(from, best),
-              icon: const ExcludeSemantics(child: Icon(Icons.call_split)), label: const Text('Seguir línea')),
+            if (alternative != null) ...[
+              Text('Mejor alternativa', style: text.labelLarge),
+              Text(pv.join(' ')),
+              if (previousPly != null && best != null)
+                TextButton.icon(onPressed: () => onFollow(previousPly, best),
+                  icon: const ExcludeSemantics(child: Icon(Icons.call_split)), label: const Text('Seguir línea')),
+            ] else Text('Mejor jugada: ${pv.first}', style: text.labelMedium),
           ],
         ],
       )),

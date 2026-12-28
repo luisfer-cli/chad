@@ -56,10 +56,12 @@ class GameEditorController {
   bool Function(String, List<String>)? _addLine;
   bool Function(int)? _seek;
   bool Function(String)? _follow;
+  bool Function(String? Function(String))? _apply;
 
   bool addEngineLine(String fen, List<String> uciMoves) => _addLine?.call(fen, uciMoves) ?? false;
   bool seekMainline(int ply) => _seek?.call(ply) ?? false;
   bool followContinuation(String uci) => _follow?.call(uci) ?? false;
+  bool applyPgnPatch(String? Function(String) transform) => _apply?.call(transform) ?? false;
 }
 
 /// Navigates the complete PGN tree and optionally adds legal continuations.
@@ -104,6 +106,7 @@ class _GameEditorState extends State<GameEditor> {
   late final bool Function(String, List<String>) _lineHandler = _addEngineLine;
   late final bool Function(int) _seekHandler = _seekMainline;
   late final bool Function(String) _followHandler = _followContinuation;
+  late final bool Function(String? Function(String)) _applyHandler = _applyPgnPatch;
 
   @override
   void initState() {
@@ -165,12 +168,14 @@ class _GameEditorState extends State<GameEditor> {
     controller?._addLine = _lineHandler;
     controller?._seek = _seekHandler;
     controller?._follow = _followHandler;
+    controller?._apply = _applyHandler;
   }
 
   void _detachController(GameEditorController? controller) {
     if (identical(controller?._addLine, _lineHandler)) controller?._addLine = null;
     if (identical(controller?._seek, _seekHandler)) controller?._seek = null;
     if (identical(controller?._follow, _followHandler)) controller?._follow = null;
+    if (identical(controller?._apply, _applyHandler)) controller?._apply = null;
   }
 
   bool _seekMainline(int ply) {
@@ -343,20 +348,36 @@ class _GameEditorState extends State<GameEditor> {
     widget.onMainlineChanged?.call(path.every((index) => index == 0) ? node.ply : null);
   }
 
-  void _restoreHistory(int index) {
-    final snapshot = _history[index];
+  bool _applyPgnPatch(String? Function(String) transform) {
+    if (widget.readOnly || _invalid) return false;
+    final before = _snapshot();
+    final String? updated;
+    try { updated = transform(before.pgn); }
+    catch (_) { return false; }
+    if (updated == null || updated == before.pgn) return false;
+    setState(() => _loadSnapshot(_EditorSnapshot(updated, before.path)));
+    widget.onPositionChanged?.call(_current.position);
+    _notifyChanged();
+    return true;
+  }
+
+  void _loadSnapshot(_EditorSnapshot snapshot) {
     final parsed = chess.PgnGame.parsePgn(snapshot.pgn);
     final game = chess.PgnGame(headers: parsed.headers, moves: parsed.moves, comments: List.of(parsed.comments));
+    _game = game;
+    _root = _Node(chess.PgnGame.startingPosition(game.headers), game.moves);
+    _loadChildren(_root);
+    _current = _root;
+    for (final childIndex in snapshot.path) {
+      if (childIndex < 0 || childIndex >= _current.children.length) break;
+      _current = _current.children[childIndex];
+    }
+    _selected = null;
+  }
+
+  void _restoreHistory(int index) {
     setState(() {
-      _game = game;
-      _root = _Node(chess.PgnGame.startingPosition(game.headers), game.moves);
-      _loadChildren(_root);
-      _current = _root;
-      for (final childIndex in snapshot.path) {
-        if (childIndex < 0 || childIndex >= _current.children.length) break;
-        _current = _current.children[childIndex];
-      }
-      _selected = null;
+      _loadSnapshot(_history[index]);
       _historyIndex = index;
       _treeRevision++;
     });

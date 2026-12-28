@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../services/database_store.dart';
 import '../../services/sqlite_game_archive.dart';
-import '../analysis/full_game_analysis_screen.dart';
+import '../analysis/analysis_library_pane.dart';
 import '../board/free_board_screen.dart';
 import '../profile/profile_screen.dart';
 import '../settings/settings_screen.dart';
@@ -26,6 +26,7 @@ class _WorkspaceHomeState extends State<WorkspaceHome> {
   final _positions = <String, String>{};
   List<RecentDatabase>? _catalog;
   int _section = 0;
+  bool _openedAnalysis = false;
   String? _active;
   String? _pendingFen;
   String? _operation, _message;
@@ -229,6 +230,16 @@ class _WorkspaceHomeState extends State<WorkspaceHome> {
 
   int get _activeIndex => _tabs.indexWhere((tab) => tab.path == _active);
 
+  void _selectSection(int section) => setState(() {
+    _section = section;
+    if (section == 2) _openedAnalysis = true;
+  });
+
+  void _databaseChanged(RecentDatabase database) {
+    setState(() => _revisions[database.path] = (_revisions[database.path] ?? 0) + 1);
+    unawaited(_refresh());
+  }
+
   @override
   Widget build(BuildContext context) {
     final size = MediaQuery.sizeOf(context);
@@ -243,10 +254,9 @@ class _WorkspaceHomeState extends State<WorkspaceHome> {
           position: _positions[db.path], externalBusy: busy, onTransfer: _transfer, onArchiveMenu: () => _manage(db))]);
     final sections = IndexedStack(index: _section, children: [library,
       TickerMode(enabled: _section == 1, child: FreeBoardScreen(onSearchPosition: _searchPosition,
-        onWorkspaceSaved: (database) {
-          setState(() => _revisions[database.path] = (_revisions[database.path] ?? 0) + 1);
-          unawaited(_refresh());
-        })),
+        onWorkspaceSaved: _databaseChanged)),
+      if (_openedAnalysis) AnalysisLibraryPane(store: _store, onCopied: _databaseChanged,
+        onBrowseLibrary: () => _selectSection(0)) else const SizedBox.shrink(),
       SettingsScreen(onOpenProfile: _profile),
     ]);
     return PopScope(canPop: _section != 0 || active < 0,
@@ -258,11 +268,10 @@ class _WorkspaceHomeState extends State<WorkspaceHome> {
         } else { _showCatalog(); }
       },
       child: Scaffold(
-        appBar: AppBar(title: Text(switch (_section) { 1 => 'Tablero', 2 => 'Ajustes', _ => 'CHAD' }),
-          actions: const [FullGameAnalysisShortcut()]),
+        appBar: AppBar(title: Text(switch (_section) { 1 => 'Tablero', 2 => 'Análisis', 3 => 'Ajustes', _ => 'CHAD' })),
         body: SafeArea(top: false, bottom: rail, child: Stack(fit: StackFit.expand, children: [
           Row(children: [
-            if (rail) _WorkspaceRail(section: _section, onSection: (section) => setState(() => _section = section)),
+            if (rail) _WorkspaceRail(section: _section, onSection: _selectSection),
             // Preserve the board and open tabs when the navigation changes on rotation.
             Expanded(key: const ValueKey('workspace-sections'), child: sections),
           ]),
@@ -279,9 +288,10 @@ class _WorkspaceHomeState extends State<WorkspaceHome> {
             ]))),
         ])),
         bottomNavigationBar: rail ? null : NavigationBar(selectedIndex: _section,
-          onDestinationSelected: (section) => setState(() => _section = section), destinations: const [
+          onDestinationSelected: _selectSection, destinations: const [
             NavigationDestination(icon: Icon(Icons.library_books_outlined), label: 'Biblioteca'),
             NavigationDestination(icon: Icon(Icons.grid_4x4), label: 'Tablero'),
+            NavigationDestination(icon: Icon(Icons.analytics_outlined), label: 'Análisis'),
             NavigationDestination(icon: Icon(Icons.settings_outlined), label: 'Ajustes'),
           ]),
       ));
@@ -326,13 +336,14 @@ class _WorkspaceRail extends StatelessWidget {
   final ValueChanged<int> onSection;
   @override
   Widget build(BuildContext context) => LayoutBuilder(builder: (context, box) {
-    final minimum = 300 * (MediaQuery.textScalerOf(context).scale(14) / 14).clamp(1.0, 3.0);
+    final minimum = 344 * (MediaQuery.textScalerOf(context).scale(14) / 14).clamp(1.0, 3.0);
     return SingleChildScrollView(child: SizedBox(
       height: box.maxHeight > minimum ? box.maxHeight : minimum.toDouble(), child: NavigationRail(
       selectedIndex: section, onDestinationSelected: onSection, minWidth: 112, labelType: NavigationRailLabelType.all,
       destinations: const [
         NavigationRailDestination(icon: Icon(Icons.library_books_outlined), label: Text('Biblioteca')),
         NavigationRailDestination(icon: Icon(Icons.grid_4x4), label: Text('Tablero')),
+        NavigationRailDestination(icon: Icon(Icons.analytics_outlined), label: Text('Análisis')),
         NavigationRailDestination(icon: Icon(Icons.settings_outlined), label: Text('Ajustes')),
       ],
     )));

@@ -142,7 +142,12 @@ class _GameReviewScreenState extends State<GameReviewScreen> {
     } finally { _discardPrompt = false; }
   }
 
-  void _analyze() => Navigator.of(context).push(MaterialPageRoute(builder: (_) => FullGameAnalysisScreen(game: _currentGame)));
+  void _analyze() {
+    final game = _currentGame;
+    Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) => FullGameAnalysisScreen(game: game,
+      onApply: _editable ? (patch) => mounted && !_saving && _editor.applyPgnPatch(patch.apply) : null,
+    )));
+  }
 
   @override
   Widget build(BuildContext context) => PopScope(

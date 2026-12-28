@@ -3,33 +3,18 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../models/pgn_database.dart';
+import '../../services/analysis_archive.dart';
+import '../../services/analysis_patch.dart';
 import '../../services/full_game_analysis.dart';
 import '../../services/full_game_report.dart';
 import '../library/workspace_controls.dart';
 import 'evaluation_chart.dart';
 import 'full_game_report_screen.dart';
 
-/// Reopen the active or most recent analysis from the library or board.
-class FullGameAnalysisShortcut extends StatelessWidget {
-  const FullGameAnalysisShortcut({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    final analysis = FullGameAnalysis.instance;
-    return ListenableBuilder(listenable: analysis, builder: (context, _) {
-      final game = analysis.plan?.game;
-      if (game == null) return const SizedBox.shrink();
-      final progress = '${analysis.completed}/${analysis.total}';
-      return WorkspaceIcon(analysis.running ? 'Análisis · $progress' : 'Último análisis',
-        analysis.running ? Icons.pending_actions_outlined : Icons.analytics_outlined,
-        () => Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) => FullGameAnalysisScreen(game: game))));
-    });
-  }
-}
-
 class FullGameAnalysisScreen extends StatefulWidget {
-  const FullGameAnalysisScreen({required this.game, super.key});
+  const FullGameAnalysisScreen({required this.game, this.onApply, super.key});
   final PgnGame game;
+  final bool Function(AnalysisPatch)? onApply;
 
   @override
   State<FullGameAnalysisScreen> createState() => _FullGameAnalysisScreenState();
@@ -39,13 +24,34 @@ class _FullGameAnalysisScreenState extends State<FullGameAnalysisScreen> {
   final _analysis = FullGameAnalysis.instance;
   late final _plan = FullGameAnalysisPlan.fromGame(widget.game);
   FullGameSpeed? _speed;
+  List<FullGameEvaluation>? _saved;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.onApply != null) unawaited(_loadSaved());
+  }
+
+  Future<void> _loadSaved() async {
+    try {
+      final saved = await AnalysisArchive.instance.latestFor(widget.game);
+      if (mounted && saved != null && saved.evaluations.length == _plan.steps.length) {
+        setState(() => _saved = saved.evaluations);
+      }
+    } catch (_) { /* A new analysis remains available if the archive cannot be read. */ }
+  }
 
   void _start(FullGameSpeed speed) => unawaited(_analysis.start(_plan, speed: speed));
 
   void _openReport(int ply) {
     if (_analysis.phase != FullGameAnalysisPhase.finished || _analysis.plan?.game.raw != widget.game.raw) return;
-    final report = FullGameReport.fromAnalysis(_plan, _analysis.evaluations);
-    Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) => FullGameReportScreen(report: report, initialPly: ply)));
+    _showReport(_analysis.evaluations, ply);
+  }
+
+  void _showReport(List<FullGameEvaluation> evaluations, int ply) {
+    final report = FullGameReport.fromAnalysis(_plan, evaluations);
+    Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) => FullGameReportScreen(
+      report: report, initialPly: ply, onApply: widget.onApply)));
   }
 
   @override
@@ -71,15 +77,20 @@ class _FullGameAnalysisScreenState extends State<FullGameAnalysisScreen> {
             if (_plan.canRun) EvaluationChart(total: _plan.steps.length,
               values: matches ? _analysis.chartValues : const [], onSeek: ready ? _openReport : null),
             if (matches) _AnalysisProgress(phase: _analysis.phase!, completed: completed, total: total),
+            if (ready && _analysis.saveStatus == AnalysisSaveStatus.failed)
+              WorkspaceNotice('No se pudo guardar el análisis.', action: TextButton(
+                onPressed: _analysis.retrySave, child: const Text('Reintentar guardado'))),
             if (_analysis.running && !matches && job != null) WorkspaceNotice('Otra partida en curso.',
               action: TextButton(onPressed: () => Navigator.of(context).pushReplacement<void, void>(MaterialPageRoute(
                 builder: (_) => FullGameAnalysisScreen(game: job.game))), child: const Text('Ver análisis activo'))),
             Wrap(spacing: 8, children: [
+              if (_saved case final saved? when !ready)
+                TextButton(onPressed: () => _showReport(saved, 0), child: const Text('Abrir guardado')),
               if (ready) FilledButton.icon(onPressed: () => _openReport(0),
                 icon: const ExcludeSemantics(child: Icon(Icons.grid_on)), label: const Text('Ver en tablero')),
               if (!runningHere)
-                if (ready) TextButton(onPressed: _analysis.running ? null : () => _start(speed), child: const Text('Reanalizar'))
-                else FilledButton.icon(onPressed: _analysis.running || !_plan.canRun ? null : () => _start(speed),
+                if (ready) TextButton(onPressed: _analysis.busy ? null : () => _start(speed), child: const Text('Reanalizar'))
+                else FilledButton.icon(onPressed: _analysis.busy || !_plan.canRun ? null : () => _start(speed),
                   icon: const ExcludeSemantics(child: Icon(Icons.play_arrow)),
                   label: Text(matches ? 'Reanalizar' : 'Analizar')),
 

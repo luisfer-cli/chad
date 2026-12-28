@@ -1,5 +1,7 @@
 import 'package:dartchess/dartchess.dart' as chess;
 
+import '../../models/chess_evaluation.dart';
+
 /// A legal principal variation from a Stockfish UCI info line.
 class EngineLine {
   const EngineLine({required this.index, required this.san, required this.uci, this.evaluation});
@@ -15,8 +17,11 @@ class EngineLine {
     final score = RegExp(r'\bscore (cp|mate) (-?\d+)').firstMatch(line);
     String? evaluation;
     if (score != null) {
-      final value = int.parse(score.group(2)!);
-      evaluation = score.group(1) == 'mate' ? 'Mate en $value' : (value / 100).toStringAsFixed(2);
+      evaluation = ChessEvaluation.fromEngine(
+        score: int.parse(score.group(2)!),
+        mate: score.group(1) == 'mate',
+        whiteToMove: start.turn == chess.Side.white,
+      ).label;
     }
     var position = start;
     final sans = <String>[];

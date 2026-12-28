@@ -13,6 +13,8 @@ import 'position_search.dart';
 
 part 'sqlite_workspace_queries.dart';
 
+typedef ArchiveMergeUndo = ({int keeper, int duplicate, String original, String merged});
+
 class ArchiveOperationCancelled implements Exception {
   const ArchiveOperationCancelled();
 }
@@ -138,29 +140,58 @@ class SqliteGameArchive {
   Future<void> updateGame(int ordinal, {required String expectedRaw, required String replacement}) async {
     final updated = _parseGame(replacement);
     final db = await _db;
+    await db.transaction((txn) => _updateRaw(txn, ordinal, expectedRaw, updated));
+  }
+
+  /// Update the keeper and soft-delete the duplicate in the same transaction.
+  Future<ArchiveMergeUndo> mergeDuplicateGames({required int keeper, required int duplicate,
+      required String expectedKeeper, required String expectedDuplicate, required String merged}) async {
+    if (keeper == duplicate) throw ArgumentError('Selecciona dos partidas');
+    final updated = _parseGame(merged);
+    final db = await _db;
     await db.transaction((txn) async {
-      final current = await txn.query('games', columns: ['position_error'],
-        where: 'ordinal = ? AND removed = 0', whereArgs: [ordinal]);
-      if (current.isEmpty || await _singleRaw(txn, ordinal) != expectedRaw) {
-        throw StateError('La partida cambió. Vuelve a abrirla.');
-      }
-      final info = await _info(txn);
-      final positions = ordinal < (info['indexed_until'] as int)
-          ? await compute(_collectPositions, updated.raw) : null;
-      await txn.update('games', {'raw': updated.raw, 'white': updated.white, 'black': updated.black,
-        'event': updated.event, 'result': updated.result, 'position_result': positions?.$3,
-        'position_error': positions?.$2 == true ? 1 : 0},
-        where: 'ordinal = ?', whereArgs: [ordinal]);
-      if (positions != null) {
-        await txn.delete('occurrences', where: 'game = ?', whereArgs: [ordinal]);
-        final batch = txn.batch();
-        _insertOccurrences(batch, ordinal, positions.$1);
-        await batch.commit(noResult: true);
-        final skipped = (info['skipped'] as int) - (current.single['position_error'] as int)
-            + (positions.$2 ? 1 : 0);
-        await txn.update('info', {'skipped': skipped}, where: 'id = 1');
-      }
+      if (await _singleRaw(txn, duplicate) != expectedDuplicate) throw StateError('La copia cambió');
+      await _updateRaw(txn, keeper, expectedKeeper, updated);
+      await txn.update('games', {'removed': 1}, where: 'ordinal = ?', whereArgs: [duplicate]);
+      await txn.rawUpdate('UPDATE info SET game_count = game_count - 1 WHERE id = 1');
     });
+    return (keeper: keeper, duplicate: duplicate, original: expectedKeeper, merged: updated.raw);
+  }
+
+  Future<void> undoDuplicateMerge(ArchiveMergeUndo undo) async {
+    final original = _parseGame(undo.original);
+    final db = await _db;
+    await db.transaction((txn) async {
+      final restored = await txn.update('games', {'removed': 0},
+        where: 'ordinal = ? AND removed = 1', whereArgs: [undo.duplicate]);
+      if (restored != 1) throw StateError('La copia ya no está en la papelera');
+      await _updateRaw(txn, undo.keeper, undo.merged, original);
+      await txn.rawUpdate('UPDATE info SET game_count = game_count + 1 WHERE id = 1');
+    });
+  }
+
+  static Future<void> _updateRaw(Transaction txn, int ordinal, String expectedRaw, PgnGame updated) async {
+    final current = await txn.query('games', columns: ['position_error'],
+      where: 'ordinal = ? AND removed = 0', whereArgs: [ordinal]);
+    if (current.isEmpty || await _singleRaw(txn, ordinal) != expectedRaw) {
+      throw StateError('La partida cambió. Vuelve a abrirla.');
+    }
+    final info = await _info(txn);
+    final positions = ordinal < (info['indexed_until'] as int)
+        ? await compute(_collectPositions, updated.raw) : null;
+    await txn.update('games', {'raw': updated.raw, 'white': updated.white, 'black': updated.black,
+      'event': updated.event, 'result': updated.result, 'position_result': positions?.$3,
+      'position_error': positions?.$2 == true ? 1 : 0},
+      where: 'ordinal = ?', whereArgs: [ordinal]);
+    if (positions != null) {
+      await txn.delete('occurrences', where: 'game = ?', whereArgs: [ordinal]);
+      final batch = txn.batch();
+      _insertOccurrences(batch, ordinal, positions.$1);
+      await batch.commit(noResult: true);
+      final skipped = (info['skipped'] as int) - (current.single['position_error'] as int)
+          + (positions.$2 ? 1 : 0);
+      await txn.update('info', {'skipped': skipped}, where: 'id = 1');
+    }
   }
 
   static const _payloadBudget = 1024 * 1024;

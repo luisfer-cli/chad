@@ -83,7 +83,7 @@ void main() {
     expect(tester.getSize(rail).width, greaterThanOrEqualTo(112));
     expect(find.text('Repertorio'), findsNothing);
     expect(find.text('Problemas'), findsNothing);
-    for (final label in ['Biblioteca', 'Tablero', 'Ajustes']) {
+    for (final label in ['Biblioteca', 'Tablero', 'Análisis', 'Ajustes']) {
       final text = find.descendant(of: rail, matching: find.text(label));
       final richText = find.descendant(of: text, matching: find.byType(RichText));
       final paragraph = tester.renderObject<RenderParagraph>(richText.first);

@@ -2,19 +2,23 @@ import 'package:dartchess/dartchess.dart' as chess;
 
 import '../models/chess_evaluation.dart';
 import '../models/move_grade.dart';
+import 'analysis_patch.dart';
 import 'full_game_analysis.dart';
 
 class ReviewedPosition {
-  const ReviewedPosition({required this.score, required this.pv, this.bestUci, this.grade});
+  const ReviewedPosition({required this.score, required this.pv, this.bestUci, this.grade,
+    this.hasAlternative = false});
   final ChessEvaluation? score;
   final List<String> pv;
   final String? bestUci;
   final MoveGrade? grade;
+  /// A recommended branch for the move played from this position.
+  final bool hasAlternative;
 }
 
 /// An annotated copy; never writes to the database or overwrites existing NAGs.
 class FullGameReport {
-  const FullGameReport._(this.plan, this.pgn, this.positions, this.chartValues);
+  const FullGameReport._(this.plan, this.pgn, this.positions, this.chartValues, this.annotations);
 
   factory FullGameReport.fromAnalysis(FullGameAnalysisPlan plan, List<FullGameEvaluation> evaluations) {
     final game = chess.PgnGame.parsePgn(plan.game.raw);
@@ -25,42 +29,59 @@ class FullGameReport {
       nodes.add(nodes.last.children.first);
     }
     final positions = <ReviewedPosition>[];
+    final annotations = <AnalysisAnnotation>[];
+    MoveGrade? automaticGrade;
     for (var ply = 0; ply < evaluations.length; ply++) {
       final item = evaluations[ply];
       final start = plan.steps[ply];
       final line = _legalLine(start.position, item.pv);
       final best = line.firstOrNull?.uci;
-      final played = plan.playedMoveAt(ply);
       final node = nodes[ply];
       MoveGrade? grade;
       if (node is chess.PgnChildNode<chess.PgnNodeData>) {
         grade = MoveGrade.fromNags(node.data.nags);
-        if (grade == null) {
-          final before = evaluations[ply - 1];
-          final previousBest = positions.last.bestUci;
-          // Don't penalize the engine's own first choice, or compare two
-          // shallow/incomplete searches as if they were definitive.
-          if (previousBest != null && previousBest != plan.playedMoveAt(ply - 1) &&
-              before.depth >= 6 && (item.depth >= 6 || !start.position.hasSomeLegalMoves) && item.score != null) {
-            grade = before.score?.gradeAfter(item.score!, whiteMoved: plan.steps[ply - 1].whiteToMove);
-            if (grade != null) node.data.nags = [...?node.data.nags, grade.nag];
-          }
+        if (grade == null && automaticGrade != null) {
+          grade = automaticGrade;
+          node.data.nags = [...?node.data.nags, grade.nag];
+          annotations.add(AnalysisAnnotation.grade(ply, start.label, grade));
         }
       }
-      if (played != null && best != null && played != best) {
-        _mergeVariation(node, line);
+      automaticGrade = _judgeMove(plan, evaluations, ply, best);
+      final hasAlternative = automaticGrade == MoveGrade.mistake || automaticGrade == MoveGrade.blunder;
+      if (hasAlternative) {
+        final moves = List<String>.unmodifiable(line.map((move) => move.uci));
+        if (mergeEngineVariation(node, start.position, moves)) {
+          final after = plan.steps[ply + 1].label;
+          annotations.add(AnalysisAnnotation.variation(ply, 'Alternativa a $after',
+            line.map((move) => move.san).join(' '), moves));
+        }
       }
       positions.add(ReviewedPosition(score: item.score, bestUci: best, grade: grade,
-        pv: List.unmodifiable(line.map((move) => move.san))));
+        hasAlternative: hasAlternative, pv: List.unmodifiable(line.map((move) => move.san))));
     }
     return FullGameReport._(plan, game.makePgn(), List.unmodifiable(positions),
-      List.unmodifiable(evaluations.map((item) => item.score?.plotValue)));
+      List.unmodifiable(evaluations.map((item) => item.score?.plotValue)), List.unmodifiable(annotations));
   }
 
   final FullGameAnalysisPlan plan;
   final String pgn;
   final List<ReviewedPosition> positions;
   final List<double?> chartValues;
+  final List<AnalysisAnnotation> annotations;
+
+  static MoveGrade? _judgeMove(FullGameAnalysisPlan plan, List<FullGameEvaluation> evaluations,
+      int ply, String? best) {
+    const minimumDepth = 8;
+    final played = plan.playedMoveAt(ply);
+    if (best == null || played == null || best == played || ply + 1 >= evaluations.length) return null;
+    final before = evaluations[ply];
+    final after = evaluations[ply + 1];
+    final next = after.score;
+    // A mate or stalemate on the board is exact even without a search.
+    if (next == null || before.depth < minimumDepth ||
+        (after.depth < minimumDepth && plan.steps[ply + 1].position.hasSomeLegalMoves)) return null;
+    return before.score?.gradeAfter(next, whiteMoved: plan.steps[ply].whiteToMove);
+  }
 
   static List<_VariationMove> _legalLine(chess.Position position, List<String> moves) {
     final line = <_VariationMove>[];
@@ -69,28 +90,13 @@ class FullGameReport {
         final move = chess.NormalMove.fromUci(uci);
         if (!position.isLegal(move)) break;
         final (next, san) = position.makeSan(move);
-        line.add((position: position, san: san, uci: position.normalizeMove(move).uci));
+        line.add((san: san, uci: position.normalizeMove(move).uci));
         position = next;
       } catch (_) { break; }
     }
     return line;
   }
 
-  static void _mergeVariation(chess.PgnNode<chess.PgnNodeData> parent, List<_VariationMove> line) {
-    for (final move in line) {
-      final existing = parent.children.where((child) {
-        final parsed = move.position.parseSan(child.data.san);
-        return parsed != null && move.position.normalizeMove(parsed).uci == move.uci;
-      }).firstOrNull;
-      if (existing != null) {
-        parent = existing;
-      } else {
-        final child = chess.PgnChildNode(chess.PgnNodeData(san: move.san));
-        parent.children.add(child);
-        parent = child;
-      }
-    }
-  }
 }
 
-typedef _VariationMove = ({chess.Position position, String san, String uci});
+typedef _VariationMove = ({String san, String uci});

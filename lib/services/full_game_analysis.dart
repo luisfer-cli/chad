@@ -7,20 +7,13 @@ import 'package:stockfish_chess_engine/stockfish_chess_engine_state.dart';
 
 import '../models/chess_evaluation.dart';
 import '../models/pgn_database.dart';
+import '../models/saved_analysis.dart';
+import 'analysis_archive.dart';
 import 'stockfish_host.dart';
 
+export '../models/saved_analysis.dart' show FullGameEvaluation, FullGameSpeed;
+
 typedef FullGameStep = ({String fen, String label, bool whiteToMove, chess.Position position});
-typedef FullGameEvaluation = ({ChessEvaluation? score, int depth, List<String> pv});
-
-enum FullGameSpeed {
-  quick('Rápido', 30000),
-  balanced('Equilibrado', 100000),
-  deep('Profundo', 300000);
-
-  const FullGameSpeed(this.label, this.nodes);
-  final String label;
-  final int nodes;
-}
 
 String formatFullGameScore({required int score, required bool mate, required bool whiteToMove}) {
   if (mate && score == 0) return whiteToMove ? 'Mate negras' : 'Mate blancas';
@@ -28,6 +21,7 @@ String formatFullGameScore({required int score, required bool mate, required boo
 }
 
 enum FullGameAnalysisPhase { starting, running, finished, stopped, failed }
+enum AnalysisSaveStatus { saving, saved, failed }
 
 class FullGameAnalysisPlan {
   FullGameAnalysisPlan._(this.game, this.steps, this._moves, this.valid);
@@ -67,6 +61,9 @@ class FullGameAnalysisPlan {
   // king-to-rook castling moves are sent with UCI_Chess960 enabled.
   String? playedMoveAt(int ply) => ply >= 0 && ply < _moves.length ? _moves[ply] : null;
 
+  bool sameLineAs(FullGameAnalysisPlan other) => canRun && other.canRun &&
+    steps.first.fen == other.steps.first.fen && listEquals(_moves, other._moves);
+
   String positionCommand(int ply) => 'position fen ${steps.first.fen}'
     '${ply == 0 ? '' : ' moves ${_moves.take(ply).join(' ')}'}';
 }
@@ -82,6 +79,7 @@ class FullGameAnalysis extends ChangeNotifier {
   final _evaluations = <FullGameEvaluation>[];
   FullGameAnalysisPlan? _plan;
   FullGameAnalysisPhase? _phase;
+  AnalysisSaveStatus? _saveStatus;
   Stockfish? _engine;
   StreamSubscription<String>? _output;
   Timer? _watchdog, _progressPulse;
@@ -94,20 +92,23 @@ class FullGameAnalysis extends ChangeNotifier {
 
   FullGameAnalysisPlan? get plan => _plan;
   FullGameAnalysisPhase? get phase => _phase;
+  AnalysisSaveStatus? get saveStatus => _saveStatus;
   FullGameSpeed get speed => _speed;
   int get completed => _evaluations.length;
   int get total => _plan?.steps.length ?? 0;
   List<FullGameEvaluation> get evaluations => List.unmodifiable(_evaluations);
   List<double?> get chartValues => List.unmodifiable(_evaluations.map((item) => item.score?.plotValue));
   bool get running => _phase == FullGameAnalysisPhase.starting || _phase == FullGameAnalysisPhase.running;
+  bool get busy => running || _saveStatus == AnalysisSaveStatus.saving;
 
   Future<void> start(FullGameAnalysisPlan plan, {required FullGameSpeed speed}) async {
-    if (running || !plan.canRun) return;
+    if (busy || !plan.canRun) return;
     final generation = ++_generation;
     _plan = plan;
     _evaluations.clear();
     _speed = speed;
     _phase = FullGameAnalysisPhase.starting;
+    _saveStatus = null;
     _uciSent = _searching = false;
     StockfishHost.setFullGameActive(true);
     _armWatchdog();
@@ -192,21 +193,19 @@ class FullGameAnalysis extends ChangeNotifier {
     } else if (_searching && line.startsWith('bestmove ')) {
       final step = _plan!.steps[completed];
       final uci = line.split(RegExp(r'\s+'))[1];
-      final pv = _acceptedPv(uci);
+      final noMove = uci == '(none)' || uci == '0000';
+      final exactPv = _latestPv?.split(RegExp(r'\s+')) ?? const <String>[];
+      final confirmsScore = !noMove && exactPv.firstOrNull == uci;
+      final pv = noMove ? const <String>[] : List<String>.unmodifiable(confirmsScore ? exactPv.take(16) : [uci]);
       final score = _latestScore ?? (step.position.isCheckmate
         ? ChessEvaluation.fromEngine(score: 0, mate: true, whiteToMove: step.whiteToMove)
         : !step.position.hasSomeLegalMoves ? const ChessEvaluation.centipawns(0) : null);
-      _evaluations.add((score: score, depth: _latestDepth, pv: pv));
+      // A last-minute bestmove can differ from the latest exact PV. Keep its
+      // score for the graph, but not as evidence for a move annotation.
+      _evaluations.add((score: score, depth: confirmsScore ? _latestDepth : -1, pv: pv));
       if (completed < total) { _search(engine); }
       else { _finish(FullGameAnalysisPhase.finished); }
     }
-  }
-
-  List<String> _acceptedPv(String bestMove) {
-    if (bestMove == '(none)' || bestMove == '0000') return const [];
-    final pv = _latestPv?.split(RegExp(r'\s+')) ?? const [];
-    // A search can end on an incomplete iteration with a different PV.
-    return List.unmodifiable(pv.firstOrNull == bestMove ? pv.take(16) : [bestMove]);
   }
 
   void stop() => _finish(FullGameAnalysisPhase.stopped);
@@ -227,6 +226,36 @@ class FullGameAnalysis extends ChangeNotifier {
       StockfishHost.close(engine);
     }
     StockfishHost.setFullGameActive(false);
+    if (phase == FullGameAnalysisPhase.finished) {
+      unawaited(_saveCompleted());
+    } else {
+      notifyListeners();
+    }
+  }
+
+  Future<void> retrySave() async {
+    if (_phase == FullGameAnalysisPhase.finished && _saveStatus == AnalysisSaveStatus.failed) {
+      await _saveCompleted();
+    }
+  }
+
+  Future<void> _saveCompleted() async {
+    final generation = _generation;
+    final game = _plan!.game;
+    final speed = _speed;
+    final snapshot = evaluations;
+    _saveStatus = AnalysisSaveStatus.saving;
+    notifyListeners();
+    AnalysisSaveStatus result;
+    try {
+      await AnalysisArchive.instance.save(game, speed, snapshot);
+      result = AnalysisSaveStatus.saved;
+    } catch (_) {
+      result = AnalysisSaveStatus.failed;
+    }
+    // A new run may have started while the previous report was being saved.
+    if (generation != _generation) return;
+    _saveStatus = result;
     notifyListeners();
   }
 }
