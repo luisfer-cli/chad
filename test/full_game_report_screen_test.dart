@@ -7,6 +7,14 @@ import 'package:chad/services/full_game_report.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+Future<void> _tapReportButton(WidgetTester tester, String label) async {
+  final button = find.widgetWithText(TextButton, label);
+  await tester.ensureVisible(button);
+  await tester.pump(); // Apply the scroll offset before hit-testing the button.
+  expect(button.hitTestable(), findsOneWidget);
+  await tester.tap(button);
+}
+
 void main() {
   testWidgets('revisa una jugada, sigue su alternativa y vuelve a la línea principal', (tester) async {
     tester.view.devicePixelRatio = 1;
@@ -23,15 +31,11 @@ void main() {
     await tester.pump();
     expect(find.byKey(const ValueKey('board-grade-e4')), findsOneWidget);
     expect(find.text('Mejor alternativa'), findsOneWidget);
-    final follow = find.text('Seguir línea');
-    await tester.ensureVisible(follow);
-    await tester.tap(follow);
+    await _tapReportButton(tester, 'Seguir línea');
     await tester.pump();
     expect(tester.widget<ChessBoard>(find.byType(ChessBoard)).position.fen, isNot(plan.steps[1].fen));
     expect(find.bySemanticsLabel('d4, peón blanco'), findsOneWidget);
-    final back = find.text('Volver a la partida');
-    await tester.ensureVisible(back);
-    await tester.tap(back);
+    await _tapReportButton(tester, 'Volver a la partida');
     await tester.pump(const Duration(milliseconds: 250));
     expect(tester.widget<ChessBoard>(find.byType(ChessBoard)).position.fen, plan.steps[1].fen);
   });
