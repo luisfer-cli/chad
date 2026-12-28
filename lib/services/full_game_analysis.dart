@@ -5,11 +5,12 @@ import 'package:flutter/foundation.dart';
 import 'package:stockfish_chess_engine/stockfish_chess_engine.dart';
 import 'package:stockfish_chess_engine/stockfish_chess_engine_state.dart';
 
+import '../models/chess_evaluation.dart';
 import '../models/pgn_database.dart';
 import 'stockfish_host.dart';
 
 typedef FullGameStep = ({String fen, String label, bool whiteToMove, chess.Position position});
-typedef FullGameEvaluation = ({String label, String evaluation, String? bestMove});
+typedef FullGameEvaluation = ({ChessEvaluation? score, int depth, List<String> pv});
 
 enum FullGameSpeed {
   quick('Rápido', 30000),
@@ -23,9 +24,7 @@ enum FullGameSpeed {
 
 String formatFullGameScore({required int score, required bool mate, required bool whiteToMove}) {
   if (mate && score == 0) return whiteToMove ? 'Mate negras' : 'Mate blancas';
-  final whiteScore = whiteToMove ? score : -score;
-  final value = '${whiteScore > 0 ? '+' : ''}${mate ? whiteScore : (whiteScore / 100).toStringAsFixed(2)}';
-  return mate ? 'M$value' : value;
+  return ChessEvaluation.fromEngine(score: score, mate: mate, whiteToMove: whiteToMove).label;
 }
 
 enum FullGameAnalysisPhase { starting, running, finished, stopped, failed }
@@ -66,6 +65,8 @@ class FullGameAnalysisPlan {
 
   // Keep the history so Stockfish can account for repetition; normalized
   // king-to-rook castling moves are sent with UCI_Chess960 enabled.
+  String? playedMoveAt(int ply) => ply >= 0 && ply < _moves.length ? _moves[ply] : null;
+
   String positionCommand(int ply) => 'position fen ${steps.first.fen}'
     '${ply == 0 ? '' : ' moves ${_moves.take(ply).join(' ')}'}';
 }
@@ -87,7 +88,8 @@ class FullGameAnalysis extends ChangeNotifier {
   int _generation = 0;
   FullGameSpeed _speed = FullGameSpeed.quick;
   bool _uciSent = false, _searching = false;
-  String? _latestScore;
+  ChessEvaluation? _latestScore;
+  String? _latestPv;
   int _latestDepth = -1;
 
   FullGameAnalysisPlan? get plan => _plan;
@@ -95,7 +97,8 @@ class FullGameAnalysis extends ChangeNotifier {
   FullGameSpeed get speed => _speed;
   int get completed => _evaluations.length;
   int get total => _plan?.steps.length ?? 0;
-  FullGameEvaluation evaluationAt(int index) => _evaluations[index];
+  List<FullGameEvaluation> get evaluations => List.unmodifiable(_evaluations);
+  List<double?> get chartValues => List.unmodifiable(_evaluations.map((item) => item.score?.plotValue));
   bool get running => _phase == FullGameAnalysisPhase.starting || _phase == FullGameAnalysisPhase.running;
 
   Future<void> start(FullGameAnalysisPlan plan, {required FullGameSpeed speed}) async {
@@ -146,6 +149,7 @@ class FullGameAnalysis extends ChangeNotifier {
 
   void _search(Stockfish engine) {
     _latestScore = null;
+    _latestPv = null;
     _latestDepth = -1;
     _searching = true;
     final starting = _phase == FullGameAnalysisPhase.starting;
@@ -180,24 +184,29 @@ class FullGameAnalysis extends ChangeNotifier {
       final depth = int.tryParse(_depthPattern.firstMatch(line)?.group(1) ?? '') ?? 0;
       if (score != null && depth >= _latestDepth && !line.contains('lowerbound') && !line.contains('upperbound')) {
         _latestDepth = depth;
-        _latestScore = formatFullGameScore(score: int.parse(score.group(2)!),
+        _latestScore = ChessEvaluation.fromEngine(score: int.parse(score.group(2)!),
           mate: score.group(1) == 'mate', whiteToMove: _plan!.steps[completed].whiteToMove);
+        final pvIndex = line.indexOf(' pv ');
+        _latestPv = pvIndex < 0 ? null : line.substring(pvIndex + 4).trim();
       }
     } else if (_searching && line.startsWith('bestmove ')) {
       final step = _plan!.steps[completed];
-      String? bestMove;
-      final uci = line.split(' ')[1];
-      if (uci != '(none)' && uci != '0000') {
-        final move = chess.NormalMove.fromUci(uci);
-        if (step.position.isLegal(move)) bestMove = step.position.makeSan(move).$2;
-      }
+      final uci = line.split(RegExp(r'\s+'))[1];
+      final pv = _acceptedPv(uci);
       final score = _latestScore ?? (step.position.isCheckmate
-        ? formatFullGameScore(score: 0, mate: true, whiteToMove: step.whiteToMove)
-        : !step.position.hasSomeLegalMoves ? '0.00' : '—');
-      _evaluations.add((label: step.label, evaluation: score, bestMove: bestMove));
+        ? ChessEvaluation.fromEngine(score: 0, mate: true, whiteToMove: step.whiteToMove)
+        : !step.position.hasSomeLegalMoves ? const ChessEvaluation.centipawns(0) : null);
+      _evaluations.add((score: score, depth: _latestDepth, pv: pv));
       if (completed < total) { _search(engine); }
       else { _finish(FullGameAnalysisPhase.finished); }
     }
+  }
+
+  List<String> _acceptedPv(String bestMove) {
+    if (bestMove == '(none)' || bestMove == '0000') return const [];
+    final pv = _latestPv?.split(RegExp(r'\s+')) ?? const [];
+    // A search can end on an incomplete iteration with a different PV.
+    return List.unmodifiable(pv.firstOrNull == bestMove ? pv.take(16) : [bestMove]);
   }
 
   void stop() => _finish(FullGameAnalysisPhase.stopped);

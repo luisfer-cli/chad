@@ -146,6 +146,7 @@ class _OpeningExplorerScreenState extends State<OpeningExplorerScreen> {
       Expanded(child: CustomScrollView(primary: false, slivers: [
         SliverPadding(padding: const EdgeInsets.fromLTRB(16, 12, 16, 12), sliver: SliverList.list(children: [
           _ReferencePosition(position: _position, history: _history, database: _reference?.name,
+            flipped: widget.initialPosition.turn == chess.Side.black,
             onChoose: _busy || _choosing ? null : _chooseDatabase,
             onBack: _history.isEmpty || _busy || _choosing ? null : _back),
           if (_choiceError case final error?) WorkspaceNotice(error),
@@ -188,16 +189,17 @@ class _ReferenceHeader extends StatelessWidget {
 }
 
 class _ReferencePosition extends StatelessWidget {
-  const _ReferencePosition({required this.position, required this.history, this.database,
+  const _ReferencePosition({required this.position, required this.history, required this.flipped, this.database,
     this.onChoose, this.onBack});
   final chess.Position position;
   final List<chess.Position> history;
   final String? database;
+  final bool flipped;
   final VoidCallback? onChoose, onBack;
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(builder: (context, box) {
-    final board = Center(child: ChessBoard(position: position, maxSide: 144, showCoordinates: false));
+    final board = Center(child: ChessBoard(position: position, maxSide: 144, flipped: flipped, showCoordinates: false));
     final controls = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       EcoLabel(positions: [position, ...history.reversed]),
       const SizedBox(height: 4),

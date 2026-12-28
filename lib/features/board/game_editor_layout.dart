@@ -80,7 +80,7 @@ class _BoardSize extends InheritedWidget {
 
 class _EditorBoard extends StatelessWidget {
   const _EditorBoard({required this.position, required this.flipped, required this.selected,
-    required this.legalTargets, required this.shapes, required this.suggestedMove, required this.onSquare});
+    required this.legalTargets, required this.shapes, required this.suggestedMove, required this.onSquare, this.moveMark});
   final chess.Position position;
   final bool flipped;
   final int? selected;
@@ -88,13 +88,14 @@ class _EditorBoard extends StatelessWidget {
   final List<chess.PgnCommentShape> shapes;
   final chess.NormalMove? suggestedMove;
   final ValueChanged<int>? onSquare;
+  final BoardMoveMark? moveMark;
 
   @override
   Widget build(BuildContext context) {
     final suggested = suggestedMove;
     return Semantics(label: suggested == null ? null : 'Stockfish sugiere ${suggested.from.name} a ${suggested.to.name}',
       child: ChessBoard(position: position, flipped: flipped, selected: selected,
-        maxSide: context.dependOnInheritedWidgetOfExactType<_BoardSize>()?.side,
+        maxSide: context.dependOnInheritedWidgetOfExactType<_BoardSize>()?.side, moveMark: moveMark,
         shapes: [
           ...shapes,
           if (suggested != null) chess.PgnCommentShape(color: chess.CommentShapeColor.blue,
@@ -112,16 +113,19 @@ class _PlayerCaption extends StatelessWidget {
 }
 
 class _PositionStatus extends StatelessWidget {
-  const _PositionStatus({required this.turn, required this.move});
+  const _PositionStatus({required this.turn, required this.move, this.grade});
   final chess.Side turn;
   final String? move;
+  final MoveGrade? grade;
 
   @override
   Widget build(BuildContext context) {
     final label = turn == chess.Side.white ? 'Juegan blancas' : 'Juegan negras';
+    final style = Theme.of(context).textTheme.labelMedium;
+    final move = this.move;
     return Semantics(liveRegion: true, child: Padding(padding: const EdgeInsets.symmetric(vertical: 4),
-      child: Text(move == null ? label : '$label · $move', textAlign: TextAlign.center,
-        style: Theme.of(context).textTheme.labelMedium)));
+      child: Center(child: MarkedMoveText(move == null ? label : '$label · $move',
+        grade: move == null ? null : grade, style: style))));
   }
 }
 
@@ -222,7 +226,8 @@ class _EditorActions extends StatelessWidget {
               child: PopupMenuButton<_Node>(tooltip: 'Elegir variante', enabled: variations.length > 1,
                 onSelected: onVariation,
                 icon: const ExcludeSemantics(child: Icon(Icons.alt_route)),
-                itemBuilder: (_) => [for (final move in variations) PopupMenuItem(value: move, child: Text(move.san))])))),
+                itemBuilder: (_) => [for (final move in variations) PopupMenuItem(value: move,
+                  child: MarkedMoveText('${move.san}${move.grade?.glyph ?? ''}', grade: move.grade))])))),
       ],
     )));
 }
@@ -258,11 +263,12 @@ class _MoveRatingDialog extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => SimpleDialog(title: const Text('Calificar jugada'), children: [
-    for (final (value, label) in const [(3, '!!  Brillante'), (1, '!  Buena'), (5, '!?  Interesante'),
-      (6, '?!  Dudosa'), (2, '?  Error'), (4, '??  Error grave'), (0, 'Quitar calificación')])
-      SimpleDialogOption(onPressed: () => Navigator.pop(context, value),
+    for (final grade in const [MoveGrade.brilliant, MoveGrade.good, MoveGrade.interesting,
+      MoveGrade.inaccuracy, MoveGrade.mistake, MoveGrade.blunder, null])
+      SimpleDialogOption(onPressed: () => Navigator.pop(context, grade?.nag ?? 0),
         child: ConstrainedBox(constraints: const BoxConstraints(minHeight: 44),
-          child: Align(alignment: AlignmentDirectional.centerStart, child: Text(label)))),
+          child: Align(alignment: AlignmentDirectional.centerStart,
+            child: MarkedMoveText(grade == null ? 'Quitar calificación' : '${grade.glyph}  ${grade.label}', grade: grade)))),
   ]);
 }
 

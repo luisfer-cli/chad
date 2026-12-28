@@ -1,6 +1,7 @@
 import 'package:chad/features/board/game_editor.dart';
 import 'package:chad/features/board/chess_board.dart';
 import 'package:chad/models/board_annotations.dart';
+import 'package:chad/models/move_grade.dart';
 import 'package:chad/services/app_settings.dart';
 import 'package:dartchess/dartchess.dart' as chess;
 import 'package:flutter/material.dart';
@@ -585,6 +586,41 @@ void main() {
     await tester.longPress(find.text('1. e4'));
     await tester.pumpAndSettle();
     expect(find.text('Eliminar variante'), findsOneWidget);
+  });
+
+  testWidgets('abre el FEN desde el turno de negras sin girar cada jugada', (tester) async {
+    final initial = chess.Chess.initial;
+    final fen = initial.play(initial.parseSan('e4')!).fen;
+    final controller = GameEditorController();
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: SingleChildScrollView(child: GameEditor(
+      initialPgn: pgn, initialFen: fen, controller: controller, readOnly: true, onChanged: (_) {},
+    )))));
+    expect(tester.widget<ChessBoard>(find.byType(ChessBoard)).flipped, isTrue);
+    expect(controller.seekMainline(2), isTrue);
+    await tester.pump();
+    expect(tester.widget<ChessBoard>(find.byType(ChessBoard)).position.turn, chess.Side.white);
+    expect(tester.widget<ChessBoard>(find.byType(ChessBoard)).flipped, isTrue);
+  });
+
+  testWidgets('resalta un NAG en la notación y en el destino al jugar esa jugada', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: SingleChildScrollView(child: GameEditor(
+      initialPgn: '1. e4? e5 *', readOnly: true, onChanged: (_) {},
+    )))));
+    final marker = find.byKey(const ValueKey('board-grade-e4'));
+    expect(marker, findsNothing);
+    await tester.tap(find.byTooltip('Siguiente'));
+    await tester.pump();
+    final board = tester.widget<ChessBoard>(find.byType(ChessBoard));
+    expect(board.moveMark?.grade, MoveGrade.mistake);
+    expect(find.descendant(of: marker, matching: find.text('?')), findsOneWidget);
+    expect(find.text('1. e4?'), findsOneWidget);
+    await tester.tap(find.byTooltip('Siguiente'));
+    await tester.pump();
+    expect(marker, findsNothing);
   });
 
   testWidgets('la navegación no modifica el PGN', (tester) async {

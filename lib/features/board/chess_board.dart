@@ -2,16 +2,20 @@ import 'package:dartchess/dartchess.dart' as chess;
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
+import '../../models/move_grade.dart';
 import '../../theme/board_motion.dart';
 import '../../theme/board_colors.dart';
 import 'annotation_overlay.dart';
 import 'board_transition.dart';
+import 'marked_move_text.dart';
+
+typedef BoardMoveMark = ({chess.Square square, MoveGrade grade});
 
 /// A single board shared by the editor, analysis board and game review.
 class ChessBoard extends StatefulWidget {
   const ChessBoard({required this.position, this.flipped = false, this.selected,
     this.onSquare, this.shapes = const [], this.legalTargets = const {}, this.maxSide,
-    this.showCoordinates = true, super.key});
+    this.showCoordinates = true, this.moveMark, super.key});
 
   final chess.Position position;
   final bool flipped, showCoordinates;
@@ -20,6 +24,7 @@ class ChessBoard extends StatefulWidget {
   final List<chess.PgnCommentShape> shapes;
   final Set<int> legalTargets;
   final double? maxSide;
+  final BoardMoveMark? moveMark;
 
   @override
   State<ChessBoard> createState() => _ChessBoardState();
@@ -115,10 +120,38 @@ class _ChessBoardState extends State<ChessBoard> with SingleTickerProviderStateM
               _MovingPiece(motion: motion, animation: _controller, flipped: widget.flipped, cell: cell),
             ]),
           ))),
+          if (widget.moveMark case final mark?)
+            _BoardGradeMarker(key: ValueKey(mark), mark: mark, flipped: widget.flipped, cell: cell),
         ]);
       })),
     ),
   );
+}
+
+class _BoardGradeMarker extends StatelessWidget {
+  const _BoardGradeMarker({required this.mark, required this.flipped, required this.cell, super.key});
+  final BoardMoveMark mark;
+  final bool flipped;
+  final double cell;
+
+  @override
+  Widget build(BuildContext context) {
+    final col = flipped ? 7 - mark.square % 8 : mark.square % 8;
+    final row = flipped ? mark.square ~/ 8 : 7 - mark.square ~/ 8;
+    final reduced = MediaQuery.disableAnimationsOf(context) || !TickerMode.of(context);
+    final badge = MarkedMoveText(mark.grade.glyph, grade: mark.grade,
+      style: Theme.of(context).textTheme.labelMedium,
+      semanticsLabel: '${mark.grade.label} (${mark.grade.glyph}) en ${mark.square.name}');
+    return Positioned(
+      top: row * cell,
+      left: col == 0 ? 0 : null,
+      right: col == 0 ? null : (7 - col) * cell,
+      child: IgnorePointer(key: ValueKey('board-grade-${mark.square.name}'), child: reduced ? badge :
+        TweenAnimationBuilder<double>(tween: Tween(begin: .84, end: 1),
+          duration: BoardMotion.gradeDuration, curve: BoardMotion.moveCurve, child: badge,
+          builder: (_, scale, child) => Transform.scale(scale: scale, child: child))),
+    );
+  }
 }
 
 class _BoardSquare extends StatelessWidget {

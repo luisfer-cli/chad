@@ -6,12 +6,14 @@ import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 import 'package:flutter/semantics.dart';
 
 import '../../models/board_annotations.dart';
+import '../../models/move_grade.dart';
 import '../../models/pgn_database.dart';
 import '../../services/app_settings.dart';
 import '../../services/position_search.dart';
 import '../../theme/board_colors.dart';
 import 'chess_board.dart';
 import 'eco_label.dart';
+import 'marked_move_text.dart';
 
 part 'game_editor_layout.dart';
 
@@ -31,24 +33,46 @@ class _Node {
   final String san;
   final int ply;
   final children = <_Node>[];
+
+  MoveGrade? get grade => switch (pgn) {
+    chess.PgnChildNode<chess.PgnNodeData>(:final data) => MoveGrade.fromNags(data.nags),
+    _ => null,
+  };
+
+  chess.Square? get destination {
+    final before = parent?.position;
+    final move = before?.parseSan(san);
+    if (before == null || move == null) return null;
+    if (move is chess.NormalMove && before.board.pieceAt(move.from)?.role == chess.Role.king &&
+        before.board.pieceAt(before.normalizeMove(move).to)?.color == before.turn) {
+      return position.board.kingOf(before.turn) ?? move.to;
+    }
+    return move.to;
+  }
 }
 
-/// Allows a host to add a validated engine line without rebuilding the editor.
+/// Lets a host add an engine line or navigate to a position in the PGN tree.
 class GameEditorController {
   bool Function(String, List<String>)? _addLine;
+  bool Function(int)? _seek;
+  bool Function(String)? _follow;
 
   bool addEngineLine(String fen, List<String> uciMoves) => _addLine?.call(fen, uciMoves) ?? false;
+  bool seekMainline(int ply) => _seek?.call(ply) ?? false;
+  bool followContinuation(String uci) => _follow?.call(uci) ?? false;
 }
 
 /// Navigates the complete PGN tree and optionally adds legal continuations.
 class GameEditor extends StatefulWidget {
   const GameEditor({required this.onChanged, this.initialPgn, this.initialFen, this.readOnly = false,
-    this.onPositionChanged, this.onPgnChanged, this.controller,
+    this.onPositionChanged, this.onPgnChanged, this.controller, this.onMainlineChanged,
     this.toolbarActions = const [], this.analysis, this.engineMove, this.viewportHeight, super.key});
   final ValueChanged<String> onChanged;
   final ValueChanged<String>? onPgnChanged;
   final GameEditorController? controller;
   final ValueChanged<chess.Position>? onPositionChanged;
+  /// Null means the current position is in a variation.
+  final ValueChanged<int?>? onMainlineChanged;
   final String? initialPgn;
   final String? initialFen;
   final bool readOnly;
@@ -78,11 +102,13 @@ class _GameEditorState extends State<GameEditor> {
   int _historyIndex = 0;
   int _treeRevision = 0;
   late final bool Function(String, List<String>) _lineHandler = _addEngineLine;
+  late final bool Function(int) _seekHandler = _seekMainline;
+  late final bool Function(String) _followHandler = _followContinuation;
 
   @override
   void initState() {
     super.initState();
-    widget.controller?._addLine = _lineHandler;
+    _attachController(widget.controller);
     try {
       final source = widget.initialPgn ?? '';
       final parsed = chess.PgnGame.parsePgn(source);
@@ -105,16 +131,24 @@ class _GameEditorState extends State<GameEditor> {
     _current = _root;
     final fen = widget.initialFen;
     if (fen != null) {
+      final key = positionKey(fen);
+      _Node? fallback;
       final pending = <_Node>[_root];
       while (pending.isNotEmpty) {
         final node = pending.removeLast();
-        if (positionKey(node.position.fen) == positionKey(fen)) { _current = node; break; }
+        final candidate = node.position.fen;
+        if (candidate == fen) { fallback = node; break; }
+        if (fallback == null && positionKey(candidate) == key) fallback = node;
         pending.addAll(node.children.reversed);
       }
+      _current = fallback ?? _root;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) widget.onPositionChanged?.call(_current.position);
       });
     }
+    // Orient once when entering a PGN/FEN. Navigating and manually flipping
+    // the board do not auto-rotate it on every half-move.
+    _flipped = _current.position.turn == chess.Side.black;
     _history.add(_snapshot());
   }
 
@@ -123,12 +157,44 @@ class _GameEditorState extends State<GameEditor> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.controller != widget.controller) {
       _detachController(oldWidget.controller);
-      widget.controller?._addLine = _lineHandler;
+      _attachController(widget.controller);
     }
+  }
+
+  void _attachController(GameEditorController? controller) {
+    controller?._addLine = _lineHandler;
+    controller?._seek = _seekHandler;
+    controller?._follow = _followHandler;
   }
 
   void _detachController(GameEditorController? controller) {
     if (identical(controller?._addLine, _lineHandler)) controller?._addLine = null;
+    if (identical(controller?._seek, _seekHandler)) controller?._seek = null;
+    if (identical(controller?._follow, _followHandler)) controller?._follow = null;
+  }
+
+  bool _seekMainline(int ply) {
+    if (ply < 0) return false;
+    var node = _root;
+    for (var i = 0; i < ply; i++) {
+      final child = node.children.firstOrNull;
+      if (child == null) return false;
+      node = child;
+    }
+    _go(node);
+    return true;
+  }
+
+  bool _followContinuation(String uci) {
+    final position = _current.position;
+    for (final node in _current.children) {
+      final move = position.parseSan(node.san);
+      if (move != null && position.normalizeMove(move).uci == uci) {
+        _go(node);
+        return true;
+      }
+    }
+    return false;
   }
 
   @override
@@ -218,21 +284,14 @@ class _GameEditorState extends State<GameEditor> {
     // FEN positions may start with black to move or at a later move number.
     final fenParts = node.parent!.position.fen.split(' ');
     final number = fenParts.length > 5 ? fenParts[5] : '${(node.ply + 1) ~/ 2}';
-    return '$number${node.parent!.position.turn == chess.Side.white ? '.' : '...'} ${node.san}${_rating(node)}';
-  }
-
-  static const _ratings = <int, String>{1: '!', 2: '?', 3: '!!', 4: '??', 5: '!?', 6: '?!'};
-
-  String _rating(_Node node) {
-    final nags = (node.pgn as chess.PgnChildNode<chess.PgnNodeData>).data.nags ?? const <int>[];
-    return nags.where(_ratings.containsKey).map((nag) => _ratings[nag]!).join();
+    return '$number${node.parent!.position.turn == chess.Side.white ? '.' : '...'} ${node.san}${node.grade?.glyph ?? ''}';
   }
 
   void _setRating(int rating) {
     if (_current.parent == null || widget.readOnly || _invalid) return;
     final data = (_current.pgn as chess.PgnChildNode<chess.PgnNodeData>).data;
     setState(() {
-      data.nags = [...?data.nags?.where((nag) => !_ratings.containsKey(nag)), if (rating != 0) rating];
+      data.nags = [...?data.nags?.where((nag) => nag < 1 || nag > 6), if (rating != 0) rating];
     });
     _notifyChanged();
   }
@@ -276,10 +335,12 @@ class _GameEditorState extends State<GameEditor> {
 
   void _go(_Node node) {
     setState(() { _current = node; _selected = null; });
+    final path = _currentPath();
     if (_history.isNotEmpty) {
-      _history[_historyIndex] = _EditorSnapshot(_history[_historyIndex].pgn, _currentPath());
+      _history[_historyIndex] = _EditorSnapshot(_history[_historyIndex].pgn, path);
     }
     widget.onPositionChanged?.call(node.position);
+    widget.onMainlineChanged?.call(path.every((index) => index == 0) ? node.ply : null);
   }
 
   void _restoreHistory(int index) {
@@ -409,7 +470,8 @@ class _GameEditorState extends State<GameEditor> {
   Future<void> _moveActions(_Node node) async {
     final action = await showModalBottomSheet<String>(context: context, builder: (context) => SafeArea(
       child: Column(mainAxisSize: MainAxisSize.min, children: [
-        ListTile(title: Text(_moveText(node))),
+        ListTile(title: Align(alignment: AlignmentDirectional.centerStart,
+          child: MarkedMoveText(_moveText(node), grade: node.grade))),
         if (node.parent!.children.first != node)
           ListTile(leading: const Icon(Icons.vertical_align_top), title: const Text('Hacer principal'),
             onTap: () => Navigator.pop(context, 'promote')),
@@ -519,6 +581,8 @@ class _GameEditorState extends State<GameEditor> {
     final settings = SettingsScope.maybeOf(context);
     final hideMoves = settings?.hideMoves ?? _localHideMoves;
     final notes = _positionNotes;
+    final grade = hideMoves ? null : _current.grade;
+    final destination = grade == null ? null : _current.destination;
     final toolbar = _EditorActions(hostActions: widget.toolbarActions, hideMoves: hideMoves,
       onToggleMoves: () {
         if (settings != null) {
@@ -552,9 +616,10 @@ class _GameEditorState extends State<GameEditor> {
       topPlayer: _game.headers[_flipped ? 'White' : 'Black'],
       bottomPlayer: _game.headers[_flipped ? 'Black' : 'White'],
       status: _PositionStatus(turn: _current.position.turn,
-        move: previous == null || hideMoves ? null : _moveText(_current)),
+        move: previous == null || hideMoves ? null : _moveText(_current), grade: grade),
       board: _EditorBoard(position: _current.position, flipped: _flipped, selected: _selected,
-        legalTargets: legalTargets, shapes: shapes, suggestedMove: engineMove, onSquare: editable ? _tap : null),
+        legalTargets: legalTargets, shapes: shapes, suggestedMove: engineMove, onSquare: editable ? _tap : null,
+        moveMark: grade != null && destination != null ? (square: destination, grade: grade) : null),
       eco: EcoLabel(positions: [
         for (_Node? node = _current; node != null; node = node.parent) node.position,
       ]),
@@ -665,7 +730,7 @@ class _MoveTreePanelState extends State<_MoveTreePanel> {
         final full = widget.moveText(node);
         final label = white || first ? full : full.substring(full.indexOf(' ') + 1);
         final move = node;
-        items.add(_TreeMoveButton(key: ObjectKey(move), label: label, fullLabel: full,
+        items.add(_TreeMoveButton(key: ObjectKey(move), label: label, fullLabel: full, grade: move.grade,
           onAnchor: identical(move, current) ? (context) => _activeContext = context : null,
           selected: identical(move, current), onTap: () {
             if (identical(move, current) && onActions != null) {
@@ -701,7 +766,8 @@ class _MoveTreePanelState extends State<_MoveTreePanel> {
 
 class _TreeMoveButton extends StatelessWidget {
   const _TreeMoveButton({this.label, this.icon, required this.fullLabel, required this.selected,
-    required this.onTap, this.onLongPress, this.onAnchor, super.key});
+    required this.onTap, this.onLongPress, this.onAnchor, this.grade, super.key});
+  final MoveGrade? grade;
   final String? label;
   final IconData? icon;
   final String fullLabel;
@@ -714,7 +780,7 @@ class _TreeMoveButton extends StatelessWidget {
   Widget build(BuildContext context) {
     onAnchor?.call(context);
     return Semantics(
-    button: true, selected: selected, label: fullLabel,
+    button: true, selected: selected, label: fullLabel, value: grade?.label,
     hint: onLongPress == null ? null : selected
       ? 'Pulsa para ver opciones de la jugada' : 'Mantén pulsado para ver opciones',
     child: Material(
@@ -729,7 +795,7 @@ class _TreeMoveButton extends StatelessWidget {
                 borderRadius: BorderRadius.circular(4),
               ),
               child: Padding(padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-                child: ExcludeSemantics(child: icon == null ? Text(label!) : Icon(icon, size: 20))),
+                child: ExcludeSemantics(child: icon == null ? MarkedMoveText(label!, grade: grade) : Icon(icon, size: 20))),
             )),
         ),
       ),

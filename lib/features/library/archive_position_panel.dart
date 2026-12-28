@@ -34,7 +34,8 @@ class ArchivePositionPanel extends StatelessWidget {
     Expanded(child: CustomScrollView(primary: false, slivers: [
       SliverPadding(padding: const EdgeInsets.all(12), sliver: SliverList.list(children: [
         EcoLabel(positions: line),
-        _PositionBoard(position: position, onMove: onMove),
+        _PositionBoard(position: position, flipped: (line.lastOrNull ?? position).turn == chess.Side.black,
+          onMove: onMove),
         Wrap(alignment: WrapAlignment.center, children: [
           WorkspaceIcon('Posición anterior', Icons.chevron_left, onPrevious),
           WorkspaceIcon('Posición siguiente', Icons.chevron_right, onNext, order: 1),
@@ -62,8 +63,9 @@ class ArchivePositionPanel extends StatelessWidget {
 }
 
 class _PositionBoard extends StatefulWidget {
-  const _PositionBoard({required this.position, required this.onMove});
+  const _PositionBoard({required this.position, required this.flipped, required this.onMove});
   final chess.Position position;
+  final bool flipped;
   final ValueChanged<chess.Move> onMove;
 
   @override
@@ -120,6 +122,6 @@ class _PositionBoardState extends State<_PositionBoard> {
   }
 
   @override
-  Widget build(BuildContext context) => ChessBoard(position: widget.position, maxSide: 360,
+  Widget build(BuildContext context) => ChessBoard(position: widget.position, maxSide: 360, flipped: widget.flipped,
     selected: _selected, legalTargets: _targets, onSquare: _square);
 }
