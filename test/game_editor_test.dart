@@ -1,33 +1,62 @@
 import 'package:chad/features/board/game_editor.dart';
 import 'package:chad/features/board/chess_board.dart';
 import 'package:chad/models/board_annotations.dart';
+import 'package:chad/services/app_settings.dart';
 import 'package:dartchess/dartchess.dart' as chess;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+Future<void> _openEditMenu(WidgetTester tester, {bool readOnly = false}) async {
+  final menu = find.byTooltip(readOnly ? 'Comentarios' : 'Edición del PGN');
+  await tester.ensureVisible(menu);
+  await tester.tap(menu);
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 350));
+}
+
+Future<void> _editAction(WidgetTester tester, String text, {bool readOnly = false}) async {
+  await _openEditMenu(tester, readOnly: readOnly);
+  await tester.tap(find.text(text));
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 350));
+}
 
 void main() {
   const pgn = '[Event "Prueba"]\n[Result "*"]\n\n1. e4 {comentario} e5 (1... c5) 2. Nf3 *';
 
-  testWidgets('modo oculto muestra solo el recorrido y oculta análisis', (tester) async {
+  testWidgets('modo oculto permite avanzar y se conserva al cambiar de partida', (tester) async {
     tester.view.physicalSize = const Size(800, 1200);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
-    await tester.pumpWidget(MaterialApp(home: Scaffold(body: SingleChildScrollView(
-      child: GameEditor(initialPgn: pgn, onChanged: (_) {},
-        analysis: const Text('Análisis del motor')),
-    ))));
+    SharedPreferences.setMockInitialValues({});
+    final settings = AppSettings();
+    addTearDown(settings.dispose);
+    Widget editor(String source) => SettingsScope(settings: settings, child: MaterialApp(
+      home: Scaffold(body: SingleChildScrollView(child: GameEditor(key: ValueKey(source),
+        initialPgn: source, onChanged: (_) {}, analysis: const Text('Análisis del motor')))),
+    ));
+    await tester.pumpWidget(editor(pgn));
     expect(find.text('('), findsOneWidget);
-    await tester.tap(find.byTooltip('Ocultar jugadas siguientes'));
-    await tester.pumpAndSettle();
-    expect(find.text('1. e4'), findsNothing);
+    await tester.tap(find.byTooltip('Ocultar jugadas'));
+    await tester.pump();
+    expect(find.byKey(const ValueKey('move-tree-panel')), findsNothing);
     expect(find.text('Análisis del motor'), findsNothing);
-    final nextButton = find.byWidgetPredicate((widget) =>
-      widget is IconButton && widget.tooltip == 'Siguiente');
-    expect(tester.widget<IconButton>(nextButton).onPressed, isNull);
-    await tester.tap(find.byTooltip('Mostrar jugadas siguientes'));
-    await tester.pumpAndSettle();
-    expect(find.text('1. e4'), findsOneWidget);
+    await tester.tap(find.byTooltip('Siguiente'));
+    await tester.pump();
+    expect(find.bySemanticsLabel('e4, peón blanco'), findsOneWidget);
+    expect(find.textContaining('1. e4'), findsNothing);
+    await tester.tap(find.byTooltip('Ir al final de la línea'));
+    await tester.pump();
+    expect(find.bySemanticsLabel('f3, caballo blanco'), findsOneWidget);
+    await tester.pumpWidget(editor('1. d4 d5 1/2-1/2'));
+    expect(find.byTooltip('Mostrar jugadas'), findsOneWidget);
+    expect(find.text('½-½'), findsNothing);
+    await tester.tap(find.byTooltip('Mostrar jugadas'));
+    await tester.pump();
+    expect(find.text('1. d4'), findsOneWidget);
+    expect(find.text('½-½'), findsOneWidget);
     expect(find.text('Análisis del motor'), findsOneWidget);
   });
 
@@ -351,9 +380,7 @@ void main() {
     await tester.pumpWidget(MaterialApp(home: Scaffold(body: SingleChildScrollView(
       child: GameEditor(initialPgn: pgn, onChanged: (_) {}, onPgnChanged: (value) => updated = value),
     ))));
-    await tester.ensureVisible(find.byTooltip('Añadir comentario'));
-    await tester.tap(find.byTooltip('Añadir comentario'));
-    await tester.pumpAndSettle();
+    await _editAction(tester, 'Añadir comentario');
     await tester.enterText(find.byType(TextField), 'Plan central');
     await tester.tap(find.text('Añadir'));
     await tester.pumpAndSettle();
@@ -372,9 +399,8 @@ void main() {
       child: GameEditor(initialPgn: '[Event "Prueba"]\n\n{idea [%csl Ge4]} 1. e4 *',
         onChanged: (_) {}, onPgnChanged: (value) => updated = value),
     ))));
-    await tester.ensureVisible(find.byTooltip('Ver comentarios'));
-    await tester.tap(find.byTooltip('Ver comentarios'));
-    await tester.pumpAndSettle();
+    expect(find.text('idea'), findsOneWidget);
+    await _editAction(tester, 'Ver comentarios');
     await tester.tap(find.text('Editar comentario'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), 'Nueva idea');
@@ -448,22 +474,20 @@ void main() {
     await tester.tap(find.bySemanticsLabel('e4, vacía, destino legal'));
     await tester.pumpAndSettle();
     expect(moves, contains('e4'));
-    await tester.tap(find.byTooltip('Deshacer'));
-    await tester.pumpAndSettle();
+    await _editAction(tester, 'Deshacer');
     expect(moves, isNot(contains('e4')));
     expect(find.bySemanticsLabel('e2, peón blanco'), findsOneWidget);
-    await tester.tap(find.byTooltip('Rehacer'));
-    await tester.pumpAndSettle();
+    await _editAction(tester, 'Rehacer');
     expect(moves, contains('e4'));
-    await tester.tap(find.byTooltip('Deshacer'));
-    await tester.pumpAndSettle();
+    await _editAction(tester, 'Deshacer');
     await tester.tap(find.bySemanticsLabel('d2, peón blanco'));
     await tester.pump();
     await tester.tap(find.bySemanticsLabel('d4, vacía, destino legal'));
     await tester.pumpAndSettle();
     expect(moves, contains('d4'));
-    final redoButton = find.ancestor(of: find.byTooltip('Rehacer'), matching: find.byType(IconButton));
-    expect(tester.widget<IconButton>(redoButton).onPressed, isNull);
+    await _openEditMenu(tester);
+    final redoItem = find.ancestor(of: find.text('Rehacer'), matching: find.byType(PopupMenuItem<VoidCallback>));
+    expect(tester.widget<PopupMenuItem<VoidCallback>>(redoItem).enabled, isFalse);
   });
 
   testWidgets('deshacer y rehacer también restauran calificaciones', (tester) async {
@@ -478,16 +502,13 @@ void main() {
     await tester.ensureVisible(find.text('1. e4'));
     await tester.tap(find.text('1. e4'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Calificar jugada'));
-    await tester.pumpAndSettle();
+    await _editAction(tester, 'Calificar jugada');
     await tester.tap(find.text('!!  Brillante'));
     await tester.pumpAndSettle();
     expect(chess.PgnGame.parsePgn(updated!).moves.children.first.data.nags, contains(3));
-    await tester.tap(find.byTooltip('Deshacer'));
-    await tester.pumpAndSettle();
+    await _editAction(tester, 'Deshacer');
     expect(chess.PgnGame.parsePgn(updated!).moves.children.first.data.nags ?? [], isNot(contains(3)));
-    await tester.tap(find.byTooltip('Rehacer'));
-    await tester.pumpAndSettle();
+    await _editAction(tester, 'Rehacer');
     expect(chess.PgnGame.parsePgn(updated!).moves.children.first.data.nags, contains(3));
   });
 
@@ -510,10 +531,8 @@ void main() {
     await tester.ensureVisible(find.text('1. e4'));
     await tester.tap(find.text('1. e4'));
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.byTooltip('Ver comentarios'));
-    await tester.tap(find.byTooltip('Ver comentarios'));
-    await tester.pumpAndSettle();
-    expect(find.text('comentario'), findsOneWidget);
+    await _editAction(tester, 'Ver comentarios', readOnly: true);
+    expect(find.descendant(of: find.byType(AlertDialog), matching: find.text('comentario')), findsOneWidget);
     await tester.tap(find.text('Cerrar'));
     await tester.pumpAndSettle();
     expect(find.text('1. e4'), findsOneWidget);
@@ -528,17 +547,13 @@ void main() {
     await tester.ensureVisible(find.text('1. e4'));
     await tester.tap(find.text('1. e4'));
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.byTooltip('Calificar jugada'));
-    await tester.tap(find.byTooltip('Calificar jugada'));
-    await tester.pumpAndSettle();
+    await _editAction(tester, 'Calificar jugada');
     await tester.tap(find.text('!!  Brillante'));
     await tester.pumpAndSettle();
     final game = chess.PgnGame.parsePgn(updated!);
     expect(game.moves.children.first.data.nags, containsAll([14, 3]));
     expect(find.text('1. e4!!'), findsOneWidget);
-    await tester.ensureVisible(find.byTooltip('Calificar jugada'));
-    await tester.tap(find.byTooltip('Calificar jugada'));
-    await tester.pumpAndSettle();
+    await _editAction(tester, 'Calificar jugada');
     await tester.tap(find.text('Quitar calificación'));
     await tester.pumpAndSettle();
     expect(chess.PgnGame.parsePgn(updated!).moves.children.first.data.nags, [14]);

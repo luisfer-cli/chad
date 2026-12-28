@@ -52,7 +52,7 @@ void main() {
     final analysis = find.text('Última línea del análisis');
     final oldY = tester.getTopLeft(analysis).dy;
     // Drag from the actions, away from the independently scrollable move tree.
-    await tester.dragFrom(tester.getCenter(find.byTooltip('Deshacer')), const Offset(0, -120));
+    await tester.dragFrom(tester.getCenter(find.byTooltip('Ocultar jugadas')), const Offset(0, -120));
     await tester.pump(const Duration(milliseconds: 400));
     expect(tester.getTopLeft(analysis).dy, lessThan(oldY));
     expect(tester.getRect(next), dock);
@@ -110,7 +110,7 @@ void main() {
       await tester.pump();
       final board = tester.getRect(find.byType(GridView));
       final tools = tester.getRect(find.byTooltip('Mover piezas'));
-      final editControl = tester.getRect(find.byTooltip('Deshacer'));
+      final editControl = tester.getRect(find.byTooltip('Edición del PGN'));
       final navigation = tester.getRect(find.byTooltip('Ir al inicio'));
       final previous = tester.getRect(find.byTooltip('Anterior'));
       final next = tester.getRect(find.byTooltip('Siguiente'));
@@ -132,7 +132,7 @@ void main() {
       } else {
         expect(tools.top, greaterThanOrEqualTo(board.bottom));
         expect(navigation.top, greaterThanOrEqualTo(board.bottom));
-        expect(editControl.bottom, lessThanOrEqualTo(board.top));
+        expect(editControl.top, closeTo(tools.top, 0.1));
         if (size.width >= 800) {
           expect(board.width, greaterThanOrEqualTo(600));
           expect(tools.top, closeTo(navigation.top, 0.1));

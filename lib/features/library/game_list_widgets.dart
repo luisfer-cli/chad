@@ -299,9 +299,7 @@ class GameListRow extends StatelessWidget {
     final title = Text('${game.white} – ${game.black}');
     final outcome = game.result.trim();
     final result = switch (outcome) {
-      '1-0' => '1–0',
-      '0-1' => '0–1',
-      '1/2-1/2' => '½–½',
+      '1-0' || '0-1' || '1/2-1/2' => displayGameResult(outcome),
       _ => 'Sin resultado',
     };
     final spokenResult = switch (outcome) {
@@ -383,7 +381,7 @@ class PositionResultsCard extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             LibraryHeading(
-              '${matches.length} partidas en la base con esta posición',
+              '${matches.length} ${matches.length == 1 ? 'partida' : 'partidas'}',
             ),
             Text(
               '${results['1-0'] ?? 0} blancas · ${results['0-1'] ?? 0} negras · '
@@ -395,7 +393,7 @@ class PositionResultsCard extends StatelessWidget {
               ),
             if (skipped > 0)
               Text(
-                '$skipped partidas o ramas no se pudieron interpretar por completo.',
+                '$skipped sin interpretar',
               ),
           ],
         ),

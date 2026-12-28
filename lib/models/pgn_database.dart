@@ -1,3 +1,5 @@
+String displayGameResult(String result) => result.trim().replaceAll('1/2', '½');
+
 class PgnGame {
   const PgnGame({required this.tags, required this.moves, required this.raw});
 
@@ -7,7 +9,8 @@ class PgnGame {
 
   String get white => tags['White'] ?? 'Desconocido';
   String get black => tags['Black'] ?? 'Desconocido';
-  String get result => tags['Result'] ?? '*';
+  static final _resultAtEnd = RegExp(r'(?:^|\s)(1-0|0-1|1/2-1/2|\*)$');
+  String get result => tags['Result'] ?? _resultAtEnd.firstMatch(moves)?.group(1) ?? '*';
   String get event => tags['Event'] ?? 'Partida';
 
   static final _leadingTags = RegExp(r'^(?:[ \t]*\[\w+[ \t]+"[^\r\n]*"\][ \t]*(?:\r?\n|$)(?:[ \t]*\r?\n)*)+');

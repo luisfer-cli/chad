@@ -6,6 +6,8 @@ import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 import 'package:flutter/semantics.dart';
 
 import '../../models/board_annotations.dart';
+import '../../models/pgn_database.dart';
+import '../../services/app_settings.dart';
 import '../../services/position_search.dart';
 import '../../theme/board_colors.dart';
 import 'chess_board.dart';
@@ -67,7 +69,7 @@ class _GameEditorState extends State<GameEditor> {
   int? _selected;
   bool _flipped = false;
   bool _invalid = false;
-  bool _hideFuture = false;
+  bool _localHideMoves = false;
   _BoardTool _tool = _BoardTool.move;
   chess.CommentShapeColor _color = chess.CommentShapeColor.green;
   final _paletteLink = LayerLink();
@@ -228,18 +230,31 @@ class _GameEditorState extends State<GameEditor> {
     _notifyChanged();
   }
 
+  static final _commentDirective = RegExp(r'\[%[^\]]+\]');
+
+  List<(int, String)> get _positionNotes {
+    final comments = _comments;
+    return [for (final (index, raw) in comments.indexed)
+      if (raw.replaceAll(_commentDirective, '').trim() case final text when text.isNotEmpty)
+        (index, text)];
+  }
+
   Future<void> _showComments() async {
-    final comments = <(int, String)>[];
-    for (var i = 0; i < _comments.length; i++) {
-      final text = _comments[i].replaceAll(RegExp(r'\[%[^\]]+\]'), '').trim();
-      if (text.isNotEmpty) comments.add((i, text));
-    }
-    if (comments.isEmpty) return;
+    final node = _current;
+    final notes = _positionNotes;
+    if (notes.isEmpty) return;
+    final hideMoves = SettingsScope.maybeOf(context)?.hideMoves ?? _localHideMoves;
     final edit = await showDialog<int>(context: context, builder: (_) => _PositionComments(
-      position: _current.parent == null ? 'Posición inicial' : _moveText(_current),
-      comments: comments, editable: !widget.readOnly && !_invalid,
+      position: node.parent == null ? 'Posición inicial' : hideMoves ? null : _moveText(node),
+      comments: notes, editable: !widget.readOnly && !_invalid,
     ));
-    if (mounted && edit != null) await _editComment(edit);
+    if (mounted && identical(node, _current) && edit != null) await _editComment(edit);
+  }
+
+  Future<void> _rateCurrentMove() async {
+    final node = _current;
+    final rating = await showDialog<int>(context: context, builder: (_) => const _MoveRatingDialog());
+    if (mounted && identical(node, _current) && rating != null) _setRating(rating);
   }
 
   List<int> _currentPath() {
@@ -306,9 +321,10 @@ class _GameEditorState extends State<GameEditor> {
   }
 
   Future<void> _addComment() async {
+    final node = _current;
     final comment = await showDialog<String>(context: context,
       builder: (_) => const _CommentDialog());
-    if (!mounted || comment == null || comment.trim().isEmpty) return;
+    if (!mounted || !identical(node, _current) || widget.readOnly || comment == null) return;
     final text = comment.trim().replaceAll('{', '').replaceAll('}', '');
     if (text.isEmpty) return;
     setState(() {
@@ -323,12 +339,13 @@ class _GameEditorState extends State<GameEditor> {
   }
 
   Future<void> _editComment(int index) async {
+    final node = _current;
     final original = _comments[index];
-    final directives = RegExp(r'\[%[^\]]+\]').allMatches(original).map((m) => m.group(0)!).toList();
-    final prose = original.replaceAll(RegExp(r'\[%[^\]]+\]'), '').trim();
+    final directives = _commentDirective.allMatches(original).map((m) => m.group(0)!);
+    final prose = original.replaceAll(_commentDirective, '').trim();
     final comment = await showDialog<String>(context: context,
       builder: (_) => _CommentDialog(initialText: prose));
-    if (!mounted || comment == null) return;
+    if (!mounted || !identical(node, _current) || widget.readOnly || comment == null) return;
     final text = comment.trim().replaceAll('{', '').replaceAll('}', '');
     final replacement = [if (text.isNotEmpty) text, ...directives].join(' ');
     final updated = List<String>.of(_comments);
@@ -491,17 +508,21 @@ class _GameEditorState extends State<GameEditor> {
     }
     final editable = !widget.readOnly && !_invalid;
     final previous = _current.parent;
-    final next = _hideFuture || _current.children.isEmpty ? null : _current.children.first;
-    final toolbar = _EditorActions(hostActions: widget.toolbarActions, editable: editable,
-      onUndo: _historyIndex > 0 ? () => _restoreHistory(_historyIndex - 1) : null,
-      onRedo: _historyIndex + 1 < _history.length ? () => _restoreHistory(_historyIndex + 1) : null,
-      onComment: _addComment, onRate: previous == null ? null : _setRating,
-      onReadComments: _comments.any((comment) => comment.replaceAll(RegExp(r'\[%[^\]]+\]'), '').trim().isNotEmpty)
-        ? _showComments : null,
-      hideFuture: _hideFuture, onToggleFuture: () => setState(() => _hideFuture = !_hideFuture),
-      variations: _hideFuture ? const [] : _current.children, onVariation: _go);
+    final next = _current.children.firstOrNull;
+    final settings = SettingsScope.maybeOf(context);
+    final hideMoves = settings?.hideMoves ?? _localHideMoves;
+    final notes = _positionNotes;
+    final toolbar = _EditorActions(hostActions: widget.toolbarActions, hideMoves: hideMoves,
+      onToggleMoves: () {
+        if (settings != null) {
+          settings.setHideMoves(!hideMoves);
+        } else {
+          setState(() => _localHideMoves = !hideMoves);
+        }
+      },
+      variations: hideMoves ? const [] : _current.children, onVariation: _go);
     chess.NormalMove? engineMove;
-    if (!_hideFuture && widget.engineMove != null) {
+    if (!hideMoves && widget.engineMove != null) {
       try {
         final move = chess.NormalMove.fromUci(widget.engineMove!);
         if (_current.position.isLegal(move)) engineMove = move;
@@ -513,18 +534,29 @@ class _GameEditorState extends State<GameEditor> {
         onPrevious: previous == null ? null : () => _go(previous),
         onNext: next == null ? null : () => _go(next), onLast: next == null ? null : _goLast),
       tools: _BoardTools(editable: editable, selected: _tool, paletteLink: _paletteLink,
-        onTool: _selectTool, onFlip: () => setState(() => _flipped = !_flipped)),
+        onTool: _selectTool, onFlip: () => setState(() => _flipped = !_flipped),
+        editing: editable || notes.isNotEmpty ? _PgnEditMenu(
+          onUndo: editable && _historyIndex > 0 ? () => _restoreHistory(_historyIndex - 1) : null,
+          onRedo: editable && _historyIndex + 1 < _history.length ? () => _restoreHistory(_historyIndex + 1) : null,
+          onComment: editable ? _addComment : null,
+          onRate: editable && previous != null ? _rateCurrentMove : null,
+          onRead: notes.isEmpty ? null : _showComments,
+        ) : null),
       topPlayer: _game.headers[_flipped ? 'White' : 'Black'],
       bottomPlayer: _game.headers[_flipped ? 'Black' : 'White'],
-      status: _PositionStatus(turn: _current.position.turn, move: previous == null ? null : _moveText(_current)),
+      status: _PositionStatus(turn: _current.position.turn,
+        move: previous == null || hideMoves ? null : _moveText(_current)),
       board: _EditorBoard(position: _current.position, flipped: _flipped, selected: _selected,
         legalTargets: legalTargets, shapes: shapes, suggestedMove: engineMove, onSquare: editable ? _tap : null),
       eco: EcoLabel(positions: [
         for (_Node? node = _current; node != null; node = node.parent) node.position,
       ]),
-      details: _EditorDetails(moveTree: _MoveTreePanel(root: _root, current: _current, revision: _treeRevision,
-        moveText: _moveText, onSelect: _go, hideFuture: _hideFuture, onActions: editable ? _moveActions : null),
-        analysis: _hideFuture ? null : widget.analysis),
+      details: _EditorDetails(
+        moveTree: hideMoves ? null : _MoveTreePanel(root: _root, current: _current, revision: _treeRevision,
+          moveText: _moveText, onSelect: _go, result: _game.headers['Result'],
+          onActions: editable ? _moveActions : null),
+        comments: hideMoves || notes.isEmpty ? null : _InlinePositionNotes(notes: notes, onRead: _showComments),
+        analysis: hideMoves ? null : widget.analysis),
     );
   }
 }
@@ -559,10 +591,10 @@ class _AnnotationPalette extends StatelessWidget {
 
 class _MoveTreePanel extends StatefulWidget {
   const _MoveTreePanel({required this.root, required this.current, required this.revision,
-    required this.moveText, required this.onSelect, required this.hideFuture, this.onActions});
+    required this.moveText, required this.onSelect, this.result, this.onActions});
   final _Node root, current;
   final int revision;
-  final bool hideFuture;
+  final String? result;
   final String Function(_Node) moveText;
   final ValueChanged<_Node> onSelect;
   final ValueChanged<_Node>? onActions;
@@ -581,8 +613,7 @@ class _MoveTreePanelState extends State<_MoveTreePanel> {
   @override
   void didUpdateWidget(covariant _MoveTreePanel oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.current != widget.current || oldWidget.revision != widget.revision ||
-        oldWidget.hideFuture != widget.hideFuture) _revealActive();
+    if (oldWidget.current != widget.current || oldWidget.revision != widget.revision) _revealActive();
   }
 
   void _revealActive() => WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -612,11 +643,7 @@ class _MoveTreePanelState extends State<_MoveTreePanel> {
   @override
   Widget build(BuildContext context) {
     final root = widget.root, current = widget.current;
-    final hideFuture = widget.hideFuture, onActions = widget.onActions;
-    final path = <_Node>{};
-    for (var node = current; node.parent != null; node = node.parent!) {
-      path.add(node);
-    }
+    final onActions = widget.onActions;
     final items = <Widget>[
       _TreeMoveButton(fullLabel: 'Inicio', icon: Icons.first_page,
         onAnchor: identical(root, current) ? (context) => _activeContext = context : null,
@@ -627,7 +654,6 @@ class _MoveTreePanelState extends State<_MoveTreePanel> {
       if (variation) items.add(const Text('('));
       var first = true;
       while (true) {
-        if (hideFuture && !path.contains(node)) break;
         final white = node.parent!.position.turn == chess.Side.white;
         final full = widget.moveText(node);
         final label = white || first ? full : full.substring(full.indexOf(' ') + 1);
@@ -642,27 +668,21 @@ class _MoveTreePanelState extends State<_MoveTreePanel> {
             }
           },
           onLongPress: onActions == null ? null : () => onActions(move)));
-        if (!hideFuture && identical(node, node.parent!.children.first)) {
+        if (identical(node, node.parent!.children.first)) {
           for (final alternate in node.parent!.children.skip(1)) {
             addLine(alternate, variation: true);
           }
         }
         if (node.children.isEmpty) break;
-        node = hideFuture
-          ? node.children.firstWhere((child) => path.contains(child), orElse: () => node.children.first)
-          : node.children.first;
+        node = node.children.first;
         first = false;
       }
       if (variation) items.add(const Text(')'));
     }
 
-    if (root.children.isNotEmpty) {
-      if (hideFuture) {
-        final start = root.children.where(path.contains);
-        if (start.isNotEmpty) addLine(start.first);
-      } else {
-        addLine(root.children.first);
-      }
+    if (root.children.isNotEmpty) addLine(root.children.first);
+    if (widget.result case '1-0' || '0-1' || '1/2-1/2') {
+      items.add(_MoveTreeResult(widget.result!));
     }
     return Semantics(label: 'Árbol de jugadas', child: SingleChildScrollView(
       key: const ValueKey('move-tree-list'), controller: _scroll,
@@ -713,7 +733,7 @@ class _TreeMoveButton extends StatelessWidget {
 
 class _PositionComments extends StatelessWidget {
   const _PositionComments({required this.position, required this.comments, required this.editable});
-  final String position;
+  final String? position;
   final List<(int, String)> comments;
   final bool editable;
 
@@ -721,7 +741,7 @@ class _PositionComments extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return AlertDialog(scrollable: true,
-      title: Text('Comentarios · $position'),
+      title: Text(position == null ? 'Comentarios' : 'Comentarios · $position'),
       content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         for (final (index, text) in comments) Card.filled(
           child: Padding(padding: const EdgeInsetsDirectional.fromSTEB(16, 12, 12, 12), child: Column(

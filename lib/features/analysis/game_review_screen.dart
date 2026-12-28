@@ -10,7 +10,6 @@ import '../board/game_editor.dart';
 import '../library/create_game_screen.dart';
 import '../library/workspace_controls.dart';
 import 'full_game_analysis_screen.dart';
-import 'practice_screen.dart';
 import 'stockfish_panel.dart';
 
 export 'stockfish_panel.dart' show StockfishPanel;
@@ -143,7 +142,6 @@ class _GameReviewScreenState extends State<GameReviewScreen> {
     } finally { _discardPrompt = false; }
   }
 
-  void _practice() => Navigator.of(context).push(MaterialPageRoute(builder: (_) => PracticeScreen(game: _currentGame)));
   void _analyze() => Navigator.of(context).push(MaterialPageRoute(builder: (_) => FullGameAnalysisScreen(game: _currentGame)));
 
   @override
@@ -187,10 +185,9 @@ class _GameReviewScreenState extends State<GameReviewScreen> {
                   if (_position != null) toggle,
                   if (widget.onReference case final open?)
                     if (_position case final position?)
-                      WorkspaceIcon('Referencia de aperturas', Icons.account_tree_outlined, () => open(position)),
+                      WorkspaceIcon('Referencia', Icons.account_tree_outlined, () => open(position)),
                   if (_editable) WorkspaceIcon('Datos de la partida', Icons.badge_outlined, _saving ? null : _editMetadata),
                   WorkspaceIcon('Nota personal', Icons.sticky_note_2_outlined, !_noteReady || _saving ? null : _editNote),
-                  WorkspaceIcon('Practicar línea principal', Icons.school_outlined, _practice),
                   WorkspaceIcon('Analizar partida completa', Icons.analytics_outlined, _analyze),
                 ],
               ))),
@@ -214,7 +211,7 @@ class _ReviewSummary extends StatelessWidget {
   Widget build(BuildContext context) => Card.filled(child: Padding(padding: const EdgeInsets.all(16),
     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Text('${game.white} – ${game.black}', style: Theme.of(context).textTheme.titleMedium),
-      Text('${game.event} · ${game.result}'),
+      Text('${game.event} · ${displayGameResult(game.result)}'),
       if (note.isNotEmpty) ...[const Divider(), SelectableText(note)],
       TextButton.icon(onPressed: canEditNote ? onNote : null,
         icon: const ExcludeSemantics(child: Icon(Icons.sticky_note_2_outlined)),

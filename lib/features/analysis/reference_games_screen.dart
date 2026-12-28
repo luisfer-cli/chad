@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 
+import '../../models/pgn_database.dart';
 import '../../services/database_store.dart';
 import '../../services/pgn_offset_index.dart';
 import '../../services/sqlite_game_archive.dart';
@@ -110,10 +111,11 @@ class _ReferenceGamesPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) => CustomScrollView(slivers: [
     SliverToBoxAdapter(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      WorkspaceNotice(database),
+      Padding(padding: const EdgeInsetsDirectional.fromSTEB(16, 8, 16, 4),
+        child: Text(database, style: Theme.of(context).textTheme.labelMedium)),
       if (opening) const LinearProgressIndicator(semanticsLabel: 'Abriendo partida'),
-      if (openFailed) const WorkspaceNotice('No se pudo abrir la partida. Vuelve a seleccionarla.'),
-      if (games.isEmpty) const WorkspaceNotice('No hay partidas con esta continuación.'),
+      if (openFailed) const WorkspaceNotice('No se pudo abrir. Vuelve a intentarlo.'),
+      if (games.isEmpty) const WorkspaceNotice('Sin partidas.'),
     ])),
     SliverList.builder(itemCount: games.length, itemBuilder: (context, index) =>
       _ReferenceGameTile(key: ValueKey(games[index].index), game: games[index],
@@ -134,6 +136,6 @@ class _ReferenceGameTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Semantics(button: true, sortKey: OrdinalSortKey(game.index.toDouble()),
     child: ListTile(minTileHeight: 48, enabled: onOpen != null,
-      title: Text('${game.white} — ${game.black}'), subtitle: Text('${game.event} · ${game.result}'),
+      title: Text('${game.white} — ${game.black}'), subtitle: Text('${game.event} · ${displayGameResult(game.result)}'),
       onTap: onOpen == null ? null : () => onOpen!(game.index)));
 }

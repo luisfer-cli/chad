@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../models/pgn_database.dart';
-import '../../services/app_settings.dart';
 import '../../services/full_game_analysis.dart';
 import '../library/workspace_controls.dart';
 
@@ -18,7 +17,7 @@ class FullGameAnalysisShortcut extends StatelessWidget {
       final game = analysis.plan?.game;
       if (game == null) return const SizedBox.shrink();
       final progress = '${analysis.completed}/${analysis.total}';
-      return WorkspaceIcon(analysis.running ? 'Análisis en segundo plano · $progress' : 'Último análisis de partida',
+      return WorkspaceIcon(analysis.running ? 'Análisis · $progress' : 'Último análisis',
         analysis.running ? Icons.pending_actions_outlined : Icons.analytics_outlined,
         () => Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) => FullGameAnalysisScreen(game: game))));
     });
@@ -36,13 +35,12 @@ class FullGameAnalysisScreen extends StatefulWidget {
 class _FullGameAnalysisScreenState extends State<FullGameAnalysisScreen> {
   final _analysis = FullGameAnalysis.instance;
   late final _plan = FullGameAnalysisPlan.fromGame(widget.game);
-  int? _seconds;
+  FullGameSpeed? _speed;
 
-  void _start(int seconds, int skill) => unawaited(_analysis.start(_plan, seconds: seconds, skill: skill));
+  void _start(FullGameSpeed speed) => unawaited(_analysis.start(_plan, speed: speed));
 
   @override
   Widget build(BuildContext context) {
-    final settings = SettingsScope.maybeOf(context);
     return Scaffold(appBar: AppBar(title: const Text('Análisis de partida')),
       body: SafeArea(top: false, child: ListenableBuilder(listenable: _analysis, builder: (context, _) {
         final job = _analysis.plan;
@@ -50,36 +48,40 @@ class _FullGameAnalysisScreenState extends State<FullGameAnalysisScreen> {
         final runningHere = matches && _analysis.running;
         final total = _analysis.total;
         final completed = matches ? _analysis.completed : 0;
-        final seconds = _seconds ?? (matches ? _analysis.seconds : settings?.analysisSeconds ?? 3);
+        final speed = runningHere ? _analysis.speed : _speed ?? (matches ? _analysis.speed : FullGameSpeed.quick);
         return CustomScrollView(slivers: [
           SliverPadding(padding: const EdgeInsets.all(16), sliver: SliverList.list(children: [
             Text('${widget.game.white} – ${widget.game.black}', style: Theme.of(context).textTheme.titleLarge),
-            const Text('Analiza cada posición de la línea principal, incluso si vuelves al tablero o a la biblioteca.'),
-            if (!_plan.valid) const WorkspaceNotice('La partida contiene una jugada o posición no interpretada.')
-            else if (!_plan.canRun) const WorkspaceNotice('La partida no contiene jugadas para analizar.'),
-            Align(alignment: AlignmentDirectional.centerStart, child: DropdownButton<int>(value: seconds,
-              isExpanded: true,
-              items: AppSettings.durations.map((value) => DropdownMenuItem(value: value,
-                child: Text('$value segundos por posición'))).toList(),
-              onChanged: _analysis.running ? null : (value) { if (value != null) setState(() => _seconds = value); })),
+            if (!_plan.valid) const WorkspaceNotice('Partida no compatible.')
+            else if (!_plan.canRun) const WorkspaceNotice('Sin jugadas.'),
+            if (_plan.canRun) Align(alignment: AlignmentDirectional.centerStart, child: DropdownButton<FullGameSpeed>(
+              value: speed, isExpanded: true,
+              items: [for (final mode in FullGameSpeed.values) DropdownMenuItem(value: mode, child: Text(mode.label))],
+              onChanged: _analysis.running ? null : (value) { if (value != null) setState(() => _speed = value); })),
             if (matches) _AnalysisProgress(phase: _analysis.phase!, completed: completed, total: total),
-            if (_analysis.running && !matches && job != null) WorkspaceNotice('Ya se está analizando otra partida.',
+            if (_analysis.running && !matches && job != null) WorkspaceNotice('Otra partida en curso.',
               action: TextButton(onPressed: () => Navigator.of(context).pushReplacement<void, void>(MaterialPageRoute(
                 builder: (_) => FullGameAnalysisScreen(game: job.game))), child: const Text('Ver análisis activo'))),
             Wrap(spacing: 8, children: [
               if (!runningHere) FilledButton.icon(onPressed: _analysis.running || !_plan.canRun ? null :
-                () => _start(seconds, settings?.skillLevel ?? 20),
+                () => _start(speed),
                 icon: const ExcludeSemantics(child: Icon(Icons.play_arrow)),
-                label: Text(matches ? 'Volver a analizar' : 'Analizar partida')),
+                label: Text(matches ? 'Reanalizar' : 'Analizar')),
               if (runningHere) ...[
-                FilledButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Seguir en segundo plano')),
-                OutlinedButton(onPressed: _analysis.stop, child: const Text('Detener')),
+                FilledButton.icon(onPressed: () => Navigator.of(context).pop(),
+                  icon: const ExcludeSemantics(child: Icon(Icons.open_in_new)), label: const Text('Segundo plano')),
+                WorkspaceIcon('Detener', Icons.stop_circle_outlined, _analysis.stop),
               ],
             ]),
           ])),
           SliverList.builder(itemCount: completed, itemBuilder: (context, index) {
             final item = _analysis.evaluationAt(index);
-            return ListTile(title: Text(item.label), subtitle: Text(item.evaluation));
+            return ListTile(title: Wrap(spacing: 12, crossAxisAlignment: WrapCrossAlignment.center, children: [
+              Text(item.label),
+              Text(item.evaluation, semanticsLabel: 'Evaluación desde blancas: ${item.evaluation}',
+                style: Theme.of(context).textTheme.labelLarge),
+            ]), subtitle: item.bestMove == null ? null : Text('↳ ${item.bestMove}',
+              semanticsLabel: 'Mejor continuación: ${item.bestMove}'));
           }),
         ]);
       })),
@@ -94,17 +96,21 @@ class _AnalysisProgress extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final status = switch (phase) {
-      FullGameAnalysisPhase.starting => 'Preparando Stockfish…',
-      FullGameAnalysisPhase.running => '$completed de $total posiciones analizadas',
-      FullGameAnalysisPhase.finished => 'Análisis terminado · $completed posiciones',
-      FullGameAnalysisPhase.stopped => 'Análisis detenido · se conservan $completed posiciones',
-      FullGameAnalysisPhase.failed => 'Stockfish no pudo continuar · se conservan $completed posiciones',
+    final (icon, label) = switch (phase) {
+      FullGameAnalysisPhase.starting => (Icons.hourglass_top, 'Preparando Stockfish'),
+      FullGameAnalysisPhase.running => (Icons.bolt, 'Calculando'),
+      FullGameAnalysisPhase.finished => (Icons.check_circle_outline, 'Listo'),
+      FullGameAnalysisPhase.stopped => (Icons.stop_circle_outlined, 'Detenido'),
+      FullGameAnalysisPhase.failed => (Icons.error_outline, 'Stockfish no pudo continuar'),
     };
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      WorkspaceNotice(status),
-      if (phase == FullGameAnalysisPhase.starting || phase == FullGameAnalysisPhase.running)
-        LinearProgressIndicator(value: completed / total, semanticsLabel: 'Progreso del análisis'),
+      Wrap(spacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+        Tooltip(message: label, child: Icon(icon, semanticLabel: label)),
+        Text('$completed/$total', semanticsLabel: '$completed de $total posiciones'),
+      ]),
+      const SizedBox(height: 8),
+      LinearProgressIndicator(value: completed / total, semanticsLabel: 'Progreso del análisis'),
+      const SizedBox(height: 8),
     ]);
   }
 }

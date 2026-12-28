@@ -453,7 +453,7 @@ class _WorkspaceCatalog extends StatelessWidget {
             WorkspaceIcon('Nueva base', Icons.create_new_folder_outlined, enabled ? onNew : null),
             WorkspaceIcon('Papelera de bases', Icons.delete_outline, enabled ? onTrash : null),
           ]))),
-        if (pendingPosition) SliverToBoxAdapter(child: WorkspaceNotice('Elige una base para buscar la posición del tablero.',
+        if (pendingPosition) SliverToBoxAdapter(child: WorkspaceNotice('Elige una base para buscar.',
           action: TextButton(onPressed: onCancelPosition, child: const Text('Cancelar filtro')))),
         if (failed) SliverToBoxAdapter(child: WorkspaceNotice('No se pudo cargar la biblioteca.',
           action: TextButton(onPressed: onRefresh, child: const Text('Reintentar')))),

@@ -9,7 +9,7 @@ import 'package:stockfish_chess_engine/stockfish_chess_engine_state.dart';
 import '../../services/app_settings.dart';
 import '../../services/position_analysis_session.dart';
 import '../../services/stockfish_host.dart';
-import '../library/workspace_controls.dart';
+import '../../theme/board_motion.dart';
 import 'engine_line.dart';
 import 'engine_variation_view.dart';
 
@@ -31,6 +31,7 @@ class _StockfishPanelState extends State<StockfishPanel> with WidgetsBindingObse
   static const _publishInterval = Duration(milliseconds: 250);
   final _lines = <int, EngineLine>{};
   final _pending = <int, String>{};
+  final _resultsScroll = ScrollController();
   Stockfish? _engine;
   PositionAnalysisSession? _session;
   PositionAnalysisRequest? _request;
@@ -43,7 +44,7 @@ class _StockfishPanelState extends State<StockfishPanel> with WidgetsBindingObse
   int _generation = 0;
 
   bool get _wanted => mounted && _enabled && widget.available && _visible && _foreground &&
-    !StockfishHost.fullGameActive.value;
+    !(_settings?.hideMoves ?? false) && !StockfishHost.fullGameActive.value;
 
   @override
   void initState() {
@@ -238,6 +239,7 @@ class _StockfishPanelState extends State<StockfishPanel> with WidgetsBindingObse
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     StockfishHost.fullGameActive.removeListener(_fullGameChanged);
+    _resultsScroll.dispose();
     _release();
     super.dispose();
   }
@@ -250,10 +252,9 @@ class _StockfishPanelState extends State<StockfishPanel> with WidgetsBindingObse
       selectedIcon: const ExcludeSemantics(child: Icon(Icons.psychology)));
     final lines = _lines.values.toList()..sort((a, b) => a.index.compareTo(b.index));
     final fen = widget.position.fen;
-    final analysis = !_enabled ? const SizedBox.shrink() : StockfishHost.fullGameActive.value
-      ? const WorkspaceNotice('Stockfish está analizando una partida completa en segundo plano.')
-      : _StockfishResults(
-      phase: _phase, infinite: _request?.infinite ?? false, lines: lines, retry: _retry,
+    final analysis = !_enabled ? const SizedBox.shrink() : _StockfishResults(
+      phase: _phase, fullGameActive: StockfishHost.fullGameActive.value, lines: lines, retry: _retry,
+      scroll: _resultsScroll,
       useLineLabel: widget.useLineLabel,
       onMove: widget.onUseLine == null ? null : (moves) => widget.onUseLine!(fen, moves));
     final best = _lines[1];
@@ -263,35 +264,53 @@ class _StockfishPanelState extends State<StockfishPanel> with WidgetsBindingObse
 }
 
 class _StockfishResults extends StatelessWidget {
-  const _StockfishResults({required this.phase, required this.infinite, required this.lines,
-    required this.retry, required this.onMove, required this.useLineLabel});
+  const _StockfishResults({required this.phase, required this.fullGameActive, required this.lines,
+    required this.retry, required this.onMove, required this.useLineLabel, required this.scroll});
   final PositionAnalysisPhase? phase;
-  final bool infinite;
+  final bool fullGameActive;
   final List<EngineLine> lines;
+  final ScrollController scroll;
   final VoidCallback retry;
   final ValueChanged<List<String>>? onMove;
   final String Function(int index)? useLineLabel;
 
   @override
   Widget build(BuildContext context) {
-    final label = switch (phase) {
-      PositionAnalysisPhase.starting || PositionAnalysisPhase.preparing => 'Preparando Stockfish…',
-      PositionAnalysisPhase.searching => infinite ? 'Análisis continuo · 1 hilo' : 'Analizando…',
-      PositionAnalysisPhase.stopping => 'Cambiando de posición…',
-      PositionAnalysisPhase.finished => 'Análisis terminado',
-      PositionAnalysisPhase.failed => 'Stockfish no respondió.',
-      null => 'Análisis en pausa',
+    final (glyph, label) = fullGameActive ? (Icons.analytics_outlined, 'Stockfish: partida en segundo plano') : switch (phase) {
+      PositionAnalysisPhase.starting || PositionAnalysisPhase.preparing || PositionAnalysisPhase.stopping =>
+        (Icons.hourglass_top, 'Stockfish: preparando posición'),
+      PositionAnalysisPhase.searching => (Icons.bolt, 'Stockfish: calculando'),
+      PositionAnalysisPhase.finished => (Icons.check_circle_outline, 'Stockfish: listo'),
+      PositionAnalysisPhase.failed => (Icons.refresh, 'Reintentar Stockfish'),
+      null => (Icons.pause_circle_outline, 'Stockfish: en espera'),
     };
-    return Card.filled(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      WorkspaceNotice(label, action: phase == PositionAnalysisPhase.failed ?
-        TextButton(onPressed: retry, child: const Text('Reintentar')) : null),
-      for (final line in lines) ...[
-        if (line != lines.first) const Divider(height: 1),
-        Padding(padding: const EdgeInsetsDirectional.fromSTEB(12, 0, 12, 8), child: EngineVariationView(
-          key: ValueKey(line.index), line: line, useLineLabel: useLineLabel?.call(line.index),
-          onUseLine: onMove == null ? null : () => onMove!(List.of(line.uci)),
+    final canRetry = !fullGameActive && phase == PositionAnalysisPhase.failed;
+    final status = SizedBox.square(dimension: 48, child: canRetry ? IconButton(
+      tooltip: label, onPressed: retry, icon: ExcludeSemantics(child: Icon(glyph)),
+    ) : Tooltip(message: label, excludeFromSemantics: true, child: Semantics(label: label, child: ExcludeSemantics(
+      child: AnimatedSwitcher(
+        duration: MediaQuery.disableAnimationsOf(context) || !TickerMode.of(context)
+          ? Duration.zero : BoardMotion.engineStatusDuration,
+        child: Icon(glyph, key: ValueKey(glyph)),
+      ),
+    ))));
+    return Card.filled(key: const ValueKey('stockfish-results'), clipBehavior: Clip.antiAlias,
+      child: SizedBox(height: 144,
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        status,
+        Expanded(child: lines.isEmpty ? const SizedBox.shrink() : Scrollbar(
+          controller: scroll,
+          child: ListView.separated(controller: scroll, primary: false,
+            padding: const EdgeInsetsDirectional.only(end: 8, bottom: 8),
+            itemCount: lines.length, separatorBuilder: (_, _) => const Divider(height: 8),
+            itemBuilder: (context, index) {
+              final line = lines[index];
+              return EngineVariationView(key: ValueKey(line.index), line: line, useLineLabel: useLineLabel?.call(line.index),
+                onUseLine: onMove == null ? null : () => onMove!(List.of(line.uci)));
+            },
+          ),
         )),
-      ],
-    ]));
+      ]),
+    ));
   }
 }

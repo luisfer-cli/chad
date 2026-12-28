@@ -26,7 +26,7 @@ class ArchivePositionPanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) => SafeArea(top: false, bottom: false, child: Column(children: [
     Padding(padding: const EdgeInsetsDirectional.fromSTEB(16, 0, 8, 0), child: Row(children: [
-      Expanded(child: Semantics(header: true, child: Text('Tablero de posiciones',
+      Expanded(child: Semantics(header: true, child: Text('Posición',
         style: Theme.of(context).textTheme.titleMedium))),
       WorkspaceIcon('Cerrar tablero lateral', Icons.close, onClose),
     ])),
@@ -42,15 +42,14 @@ class ArchivePositionPanel extends StatelessWidget {
         ]),
         Align(alignment: AlignmentDirectional.centerStart, child: TextButton(
           style: TextButton.styleFrom(minimumSize: const Size(48, 48)), onPressed: onToggleFilter,
-          child: Text(filtered ? 'Quitar filtro de posición' : 'Filtrar por esta posición'))),
-        if (loading && filtered) ...[
-          const WorkspaceNotice('Buscando partidas para esta posición…'),
-          LinearProgressIndicator(value: progress, semanticsLabel: 'Progreso de la búsqueda por posición'),
-        ] else if (failed && filtered)
-          WorkspaceNotice('No se pudo consultar la posición.', action: TextButton(
+          child: Text(filtered ? 'Quitar filtro' : 'Filtrar por posición'))),
+        if (loading && filtered)
+          LinearProgressIndicator(value: progress, semanticsLabel: 'Buscando partidas por posición')
+        else if (failed && filtered)
+          WorkspaceNotice('Error de búsqueda', action: TextButton(
             onPressed: onRetry, child: const Text('Reintentar')))
         else if (filtered && reference != null)
-          OpeningReferenceSummary(results: reference!, filtered: true),
+          OpeningReferenceSummary(results: reference!),
       ])),
       if (filtered && !loading && !failed && reference != null)
         SliverPadding(padding: const EdgeInsetsDirectional.fromSTEB(12, 0, 12, 12),

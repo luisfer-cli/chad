@@ -407,7 +407,7 @@ class _SqliteArchivePaneState extends State<SqliteArchivePane> {
       if (_message case final message?) WorkspaceNotice(message, action: _undo.isNotEmpty ?
         TextButton(onPressed: _committing ? null : _restore, child: const Text('Deshacer')) : null),
       Expanded(child: switch (_state) {
-        _Loading<_BrowserPage>() => WorkspaceNotice(_fen == null ? 'Cargando partidas…' : 'Preparando búsqueda por posición…'),
+        _Loading<_BrowserPage>() => const LinearProgressIndicator(semanticsLabel: 'Cargando partidas'),
         _LoadError<_BrowserPage>() => WorkspaceNotice('No se pudieron cargar las partidas.',
           action: TextButton(onPressed: _load, child: const Text('Reintentar'))),
         _Loaded<_BrowserPage>(:final data) when data.games.isEmpty => WorkspaceNotice(
@@ -501,7 +501,7 @@ class _WorkspaceGames extends StatelessWidget {
       final row = ListTile(key: ValueKey(id), minTileHeight: 56, selected: checked,
         leading: selecting ? Semantics(label: 'Seleccionar $name', child: Checkbox(value: checked,
           onChanged: enabled ? (_) => onToggle(id) : null)) : const ExcludeSemantics(child: Icon(Icons.format_list_numbered)),
-        title: Text(name), subtitle: Text('${game.result} · ${game.event}'),
+        title: Text(name), subtitle: Text('${displayGameResult(game.result)} · ${game.event}'),
         trailing: selecting ? null : const ExcludeSemantics(child: Icon(Icons.chevron_right)),
         onTap: enabled ? () => (selecting ? onToggle : onOpen)(id) : null);
       if (!enabled) return row;

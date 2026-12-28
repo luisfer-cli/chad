@@ -150,7 +150,8 @@ class _MoveNavigation extends StatelessWidget {
 
 class _BoardTools extends StatelessWidget {
   const _BoardTools({required this.editable, required this.selected, required this.paletteLink,
-    required this.onTool, required this.onFlip});
+    required this.onTool, required this.onFlip, this.editing});
+  final Widget? editing;
   final bool editable;
   final _BoardTool selected;
   final LayerLink paletteLink;
@@ -169,7 +170,8 @@ class _BoardTools extends StatelessWidget {
               (_BoardTool.square, 'Marcar casilla', Icons.crop_square, 3.0),
             ]) _EditorIcon(label: label, icon: icon, onPressed: () => onTool(tool),
               selected: selected == tool, order: order),
-          _EditorIcon(label: 'Girar tablero', icon: Icons.swap_vert, onPressed: onFlip, order: 4),
+          if (editing case final menu?) menu,
+          _EditorIcon(label: 'Girar tablero', icon: Icons.swap_vert, onPressed: onFlip, order: 5),
         ],
       ))));
 }
@@ -197,14 +199,11 @@ class _EditorIcon extends StatelessWidget {
 }
 
 class _EditorActions extends StatelessWidget {
-  const _EditorActions({required this.hostActions, required this.editable, required this.onUndo,
-    required this.onRedo, required this.onComment, required this.onRate, required this.onReadComments,
-    required this.hideFuture, required this.onToggleFuture, required this.variations, required this.onVariation});
+  const _EditorActions({required this.hostActions, required this.hideMoves,
+    required this.onToggleMoves, required this.variations, required this.onVariation});
   final List<Widget> hostActions;
-  final bool editable, hideFuture;
-  final VoidCallback? onUndo, onRedo, onReadComments;
-  final VoidCallback onComment, onToggleFuture;
-  final ValueChanged<int>? onRate;
+  final bool hideMoves;
+  final VoidCallback onToggleMoves;
   final List<_Node> variations;
   final ValueChanged<_Node> onVariation;
 
@@ -215,28 +214,9 @@ class _EditorActions extends StatelessWidget {
         for (var index = 0; index < hostActions.length; index++)
           FocusTraversalOrder(order: NumericFocusOrder(index.toDouble()), child: Semantics(
             sortKey: OrdinalSortKey(index.toDouble()), child: hostActions[index])),
-        if (editable) ...[
-          _EditorIcon(label: 'Deshacer', icon: Icons.undo, onPressed: onUndo, order: 20),
-          _EditorIcon(label: 'Rehacer', icon: Icons.redo, onPressed: onRedo, order: 21),
-          _EditorIcon(label: 'Añadir comentario', icon: Icons.add_comment_outlined, onPressed: onComment, order: 22),
-          FocusTraversalOrder(order: const NumericFocusOrder(23), child: Semantics(button: true,
-            sortKey: const OrdinalSortKey(23), child: SizedBox(width: _editorTarget, height: _editorTarget,
-              child: PopupMenuButton<int>(tooltip: 'Calificar jugada', enabled: onRate != null,
-                icon: const ExcludeSemantics(child: Icon(Icons.grade_outlined)), onSelected: onRate,
-                itemBuilder: (_) => const [
-                  PopupMenuItem(value: 3, child: Text('!!  Brillante')),
-                  PopupMenuItem(value: 1, child: Text('!  Buena')),
-                  PopupMenuItem(value: 5, child: Text('!?  Interesante')),
-                  PopupMenuItem(value: 6, child: Text('?!  Dudosa')),
-                  PopupMenuItem(value: 2, child: Text('?  Error')),
-                  PopupMenuItem(value: 4, child: Text('??  Error grave')),
-                  PopupMenuItem(value: 0, child: Text('Quitar calificación')),
-                ])))),
-        ],
-        _EditorIcon(label: 'Ver comentarios', icon: Icons.mode_comment_outlined, onPressed: onReadComments, order: 24),
-        _EditorIcon(label: hideFuture ? 'Mostrar jugadas siguientes' : 'Ocultar jugadas siguientes',
-          icon: hideFuture ? Icons.visibility_off_outlined : Icons.visibility_outlined,
-          selected: hideFuture, onPressed: onToggleFuture, order: 25),
+        _EditorIcon(label: hideMoves ? 'Mostrar jugadas' : 'Ocultar jugadas',
+          icon: hideMoves ? Icons.visibility_off_outlined : Icons.visibility_outlined,
+          selected: hideMoves, onPressed: onToggleMoves, order: 25),
         FocusTraversalOrder(order: const NumericFocusOrder(26), child: Semantics(button: true,
             sortKey: const OrdinalSortKey(26), child: SizedBox(width: _editorTarget, height: _editorTarget,
               child: PopupMenuButton<_Node>(tooltip: 'Elegir variante', enabled: variations.length > 1,
@@ -247,16 +227,89 @@ class _EditorActions extends StatelessWidget {
     )));
 }
 
+class _PgnEditMenu extends StatelessWidget {
+  const _PgnEditMenu({this.onUndo, this.onRedo, this.onRead, this.onComment, this.onRate});
+  final VoidCallback? onUndo, onRedo, onRead, onComment, onRate;
+
+  @override
+  Widget build(BuildContext context) => FocusTraversalOrder(order: const NumericFocusOrder(4),
+    child: Semantics(button: true, sortKey: const OrdinalSortKey(4),
+      child: SizedBox.square(dimension: _editorTarget, child: PopupMenuButton<VoidCallback>(
+        tooltip: onComment == null ? 'Comentarios' : 'Edición del PGN',
+        icon: ExcludeSemantics(child: Icon(onComment == null ? Icons.notes : Icons.edit_note)),
+        onSelected: (action) => action(),
+        itemBuilder: (_) => [
+          if (onComment != null) ...[
+            PopupMenuItem(value: onUndo, enabled: onUndo != null, child: const Text('Deshacer')),
+            PopupMenuItem(value: onRedo, enabled: onRedo != null, child: const Text('Rehacer')),
+            const PopupMenuDivider(),
+            PopupMenuItem(value: onComment, child: const Text('Añadir comentario')),
+          ],
+          PopupMenuItem(value: onRead, enabled: onRead != null, child: const Text('Ver comentarios')),
+          if (onComment != null)
+            PopupMenuItem(value: onRate, enabled: onRate != null, child: const Text('Calificar jugada')),
+        ],
+      )),
+    ));
+}
+
+class _MoveRatingDialog extends StatelessWidget {
+  const _MoveRatingDialog();
+
+  @override
+  Widget build(BuildContext context) => SimpleDialog(title: const Text('Calificar jugada'), children: [
+    for (final (value, label) in const [(3, '!!  Brillante'), (1, '!  Buena'), (5, '!?  Interesante'),
+      (6, '?!  Dudosa'), (2, '?  Error'), (4, '??  Error grave'), (0, 'Quitar calificación')])
+      SimpleDialogOption(onPressed: () => Navigator.pop(context, value),
+        child: ConstrainedBox(constraints: const BoxConstraints(minHeight: 44),
+          child: Align(alignment: AlignmentDirectional.centerStart, child: Text(label)))),
+  ]);
+}
+
+class _MoveTreeResult extends StatelessWidget {
+  const _MoveTreeResult(this.result);
+  final String result;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Material(shape: const StadiumBorder(), color: theme.colorScheme.primaryContainer,
+      child: Padding(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4), child: Text(
+        displayGameResult(result), semanticsLabel: switch (result) {
+          '1-0' => 'Victoria de blancas', '0-1' => 'Victoria de negras', _ => 'Tablas',
+        }, style: theme.textTheme.labelLarge?.copyWith(color: theme.colorScheme.onPrimaryContainer),
+      )));
+  }
+}
+
+class _InlinePositionNotes extends StatelessWidget {
+  const _InlinePositionNotes({required this.notes, required this.onRead});
+  final List<(int, String)> notes;
+  final VoidCallback onRead;
+
+  @override
+  Widget build(BuildContext context) {
+    final excerpt = notes.first.$2.replaceAll(RegExp(r'\s+'), ' ');
+    final firstWords = excerpt.split(' ').take(18).join(' ');
+    return Card.filled(child: ListTile(minTileHeight: 48,
+      leading: const ExcludeSemantics(child: Icon(Icons.format_quote)),
+      title: Text(firstWords == excerpt ? excerpt : '$firstWords…'),
+      trailing: const ExcludeSemantics(child: Icon(Icons.chevron_right)),
+      onTap: onRead,
+    ));
+  }
+}
+
 class _EditorDetails extends StatelessWidget {
-  const _EditorDetails({required this.moveTree, required this.analysis});
-  final Widget moveTree;
-  final Widget? analysis;
+  const _EditorDetails({this.moveTree, this.comments, this.analysis});
+  final Widget? moveTree, comments, analysis;
 
   @override
   Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-    Card(key: const ValueKey('move-tree-panel'), clipBehavior: Clip.antiAlias,
+    if (moveTree case final tree?) Card(key: const ValueKey('move-tree-panel'), clipBehavior: Clip.antiAlias,
       child: ConstrainedBox(constraints: BoxConstraints(maxHeight: math.min(MediaQuery.sizeOf(context).height * .21, 160)),
-        child: moveTree)),
+        child: tree)),
     if (analysis case final panel?) panel,
+    if (comments case final notes?) notes,
   ]);
 }

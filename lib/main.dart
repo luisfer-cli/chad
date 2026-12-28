@@ -1236,8 +1236,8 @@ class _GameListScreenState extends State<GameListScreen> {
                   if (_partialWarning case final warning?) LibraryNotice(text: warning,
                     action: TextButton(onPressed: _reloadDatabase, child: const Text('Recargar'))),
                   if (widget.positionFilter != null) LibraryNotice(
-                    text: _positionCancelled ? 'Búsqueda de posición cancelada' : 'Filtro activo: posición del tablero',
-                    action: TextButton(onPressed: widget.onClearPosition, child: const Text('Quitar filtro de posición'))),
+                    text: _positionCancelled ? 'Búsqueda cancelada' : 'Posición filtrada',
+                    action: TextButton(onPressed: widget.onClearPosition, child: const Text('Quitar filtro'))),
                   if (data != null) PositionResultsCard(data: data),
                   const SizedBox(height: 12),
                   if (!waiting && !failed) Semantics(liveRegion: !_searching && !_searchIncomplete,
@@ -1248,7 +1248,7 @@ class _GameListScreenState extends State<GameListScreen> {
                 if (waiting) SliverToBoxAdapter(child: LibraryNotice(text: 'Buscando posición…',
                   action: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     LinearProgressIndicator(value: _positionProgress),
-                    TextButton(onPressed: _cancelPositionSearch, child: const Text('Cancelar búsqueda de posición')),
+                    TextButton(onPressed: _cancelPositionSearch, child: const Text('Cancelar')),
                   ])))
                 else if (failed) SliverToBoxAdapter(child: LibraryNotice(text: 'No se pudo buscar la posición.',
                   action: TextButton(onPressed: () => setState(_startPositionSearch), child: const Text('Reintentar'))))
@@ -1298,7 +1298,7 @@ class GameDetailScreen extends StatelessWidget {
         body: ListView(padding: const EdgeInsets.all(16), children: [
           Text('${game.white} – ${game.black}',
               style: Theme.of(context).textTheme.titleLarge),
-          Text('${game.event} · ${game.result}'),
+          Text('${game.event} · ${displayGameResult(game.result)}'),
           const SizedBox(height: 16),
           const BoardScreen(compact: true),
           const SizedBox(height: 16),

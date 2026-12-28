@@ -32,6 +32,23 @@ void main() {
     restored.dispose();
   });
 
+  test('el modo oculto sigue activo hasta que se desactiva', () async {
+    final settings = AppSettings();
+    final restored = AppSettings();
+    addTearDown(settings.dispose);
+    addTearDown(restored.dispose);
+    await settings.load();
+    expect(settings.hideMoves, isFalse);
+    settings.setHideMoves(true);
+    await settings.pendingWrites;
+    await restored.load();
+    expect(restored.hideMoves, isTrue);
+    restored.setHideMoves(false);
+    await restored.pendingWrites;
+    await settings.load();
+    expect(settings.hideMoves, isFalse);
+  });
+
   test('los acentos mantienen contraste de texto en ambos temas', () {
     double contrast(Color a, Color b) {
       final first = a.computeLuminance();

@@ -53,9 +53,8 @@ String _percent(int count, int total) {
 String _gameCount(int count) => '$count ${count == 1 ? 'partida' : 'partidas'}';
 
 class OpeningReferenceSummary extends StatelessWidget {
-  const OpeningReferenceSummary({required this.results, this.filtered = false, super.key});
+  const OpeningReferenceSummary({required this.results, super.key});
   final OpeningReferenceResults results;
-  final bool filtered;
 
   @override
   Widget build(BuildContext context) {
@@ -65,20 +64,14 @@ class OpeningReferenceSummary extends StatelessWidget {
         child: Padding(padding: const EdgeInsets.all(16), child: Column(
           crossAxisAlignment: CrossAxisAlignment.start, children: [
             Semantics(liveRegion: true, header: true, child: Text(
-              filtered ? '${_gameCount(results.total)} con estos filtros' : '${_gameCount(results.total)} en esta posición',
+              _gameCount(results.total),
               style: theme.textTheme.titleMedium)),
             const SizedBox(height: 8),
             ReferenceOutcomeBar(outcomes: results.outcomes),
           ]))),
-      if (results.skipped > 0) WorkspaceNotice(
-        '${results.skipped} partidas no se pudieron interpretar por completo.'),
-      const SizedBox(height: 16),
-      Semantics(header: true, child: Text('Continuaciones', style: theme.textTheme.titleLarge)),
-      const SizedBox(height: 4),
-      Text(results.moves.isEmpty ? 'No hay continuaciones en esta base para la posición.' :
-        filtered ? 'Toca una jugada para avanzar. Su frecuencia cuenta las partidas que la incluyen; una partida puede aportar varias variantes.' :
-        'Toca una jugada para ver sus partidas. Usa el botón de jugar para avanzar el tablero.'),
+      if (results.skipped > 0) WorkspaceNotice('${results.skipped} sin interpretar'),
       const SizedBox(height: 12),
+      if (results.moves.isEmpty && results.total > 0) const Text('Sin continuaciones'),
     ]);
   }
 }
@@ -124,26 +117,26 @@ class ReferenceOutcomeBar extends StatelessWidget {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final values = [
-      ('Blancas', outcomes.white, colors.primary),
-      ('Tablas', outcomes.draws, colors.outline),
-      ('Negras', outcomes.black, colors.tertiary),
-      if (outcomes.unknown > 0) ('Sin resultado', outcomes.unknown, colors.outlineVariant),
+      ('1-0', 'Blancas', outcomes.white, colors.primary),
+      ('½-½', 'Tablas', outcomes.draws, colors.outline),
+      ('0-1', 'Negras', outcomes.black, colors.tertiary),
+      if (outcomes.unknown > 0) ('*', 'Sin resultado', outcomes.unknown, colors.outlineVariant),
     ];
+    if (outcomes.total == 0) return const SizedBox.shrink();
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      if (values.any((value) => value.$2 > 0)) ...[
-        ExcludeSemantics(child: Material(shape: const StadiumBorder(), clipBehavior: Clip.antiAlias,
-          child: SizedBox(height: 6, child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            for (final (_, count, color) in values)
-              if (count > 0) Expanded(flex: count, child: ColoredBox(color: color)),
-          ])))),
-        const SizedBox(height: 8),
-      ],
-      Wrap(spacing: 12, runSpacing: 4, children: [for (final (label, count, color) in values)
+      ExcludeSemantics(child: Material(shape: const StadiumBorder(), clipBehavior: Clip.antiAlias,
+        child: SizedBox(height: 6, child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          for (final (_, _, count, color) in values)
+            if (count > 0) Expanded(flex: count, child: ColoredBox(color: color)),
+        ])))),
+      const SizedBox(height: 8),
+      Wrap(spacing: 12, runSpacing: 4, children: [for (final (glyph, label, count, color) in values)
         Row(mainAxisSize: MainAxisSize.min, children: [
           ExcludeSemantics(child: SizedBox.square(dimension: 8,
             child: Material(shape: const CircleBorder(), color: color))),
           const SizedBox(width: 4),
-          Flexible(child: Text('$label $count (${_percent(count, outcomes.total)})', style: theme.textTheme.bodySmall)),
+          Flexible(child: Text('$glyph  ${_percent(count, outcomes.total)}', style: theme.textTheme.bodySmall,
+            semanticsLabel: '$label: $count partidas, ${_percent(count, outcomes.total)}')),
         ]),
       ]),
     ]);

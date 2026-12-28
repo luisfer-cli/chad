@@ -18,9 +18,9 @@ CHAD organiza partidas en bases SQLite `.chad`. PGN es el formato de intercambio
 
 ## Tablero
 
-En horizontal, el tablero y el panel de análisis se muestran en paralelo. **Anterior** y **Siguiente** están juntos en la barra inferior del panel y no se mueven al desplazar las jugadas o Stockfish. La lista sigue la jugada activa. Encima del tablero se muestra el código y el nombre de la apertura, por ejemplo, «B20 · Sicilian Defense». Desde una base se abre la partida directamente en edición: las jugadas, variantes, anotaciones y cabeceras forman un borrador hasta pulsar **Guardar cambios**. Las notas personales se guardan por separado.
+En horizontal, el tablero y el análisis se muestran en paralelo. La lista sigue la jugada activa y muestra el marcador al final. **Ocultar jugadas** quita la lista y las sugerencias, pero permite seguir avanzando y retrocediendo; la preferencia se mantiene al cambiar de partida, de base o al reabrir CHAD. Junto a las flechas y marcas, **Edición del PGN** reúne los comentarios, las calificaciones y Deshacer/Rehacer. Los cambios forman un borrador hasta pulsar **Guardar cambios**. Las notas personales se guardan por separado.
 
-En **Ajustes → Stockfish → Análisis infinito**, el motor sigue buscando en la posición actual con un hilo y una tabla de transposición de 32 MiB. El análisis de posición se detiene si el tablero se oculta o la app pasa a segundo plano. El análisis de una partida completa sigue usando un tiempo fijo por posición y puede continuar mientras navegas por CHAD. Abre el análisis activo o el último desde la barra superior de la biblioteca. Mientras haya un análisis completo, el análisis de posición espera para no abrir dos motores. El trabajo y sus resultados parciales se mantienen en memoria; no sobreviven al cierre del proceso por Android.
+En **Ajustes → Stockfish → Análisis infinito**, el motor sigue buscando en la posición actual con un hilo y una tabla de transposición de 32 MiB. El análisis de partida usa un presupuesto de nodos por posición (Rápido, Equilibrado o Profundo) y muestra la evaluación siempre desde blancas. Pulsa **Segundo plano** para seguir usando CHAD y vuelve al informe desde la biblioteca. Mientras se analiza una partida, el motor de posición espera. El trabajo se guarda en memoria: no sobrevive si Android cierra el proceso.
 
 ## Biblioteca y limitaciones actuales
 

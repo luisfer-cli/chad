@@ -23,8 +23,8 @@ void main() {
     await tester.pump();
     final start = chess.Chess.initial;
     expect(store.archive.references, [start.fen]);
-    expect(find.text('2 partidas con estos filtros'), findsOneWidget);
-    expect(find.text('Tablas 1 (50 %)'), findsWidgets);
+    expect(find.text('2 partidas'), findsWidgets);
+    expect(find.text('½-½  50 %'), findsWidgets);
 
     await tester.tap(find.byKey(const ValueKey('board-square-e2')));
     await tester.pump();
@@ -32,14 +32,14 @@ void main() {
     await tester.pump();
     await tester.pump();
     expect(store.archive.references.last, start.play(start.parseSan('e4')!).fen);
-    expect(find.text('1 partida con estos filtros'), findsOneWidget);
+    expect(find.text('1 partida'), findsWidgets);
     expect(find.text('Con e4 – Rival'), findsOneWidget);
 
     await tester.tap(find.byTooltip('Posición anterior'));
     await tester.pump();
     await tester.pump();
     expect(store.archive.references.last, start.fen);
-    expect(find.text('2 partidas con estos filtros'), findsOneWidget);
+    expect(find.text('2 partidas'), findsWidgets);
   });
 }
 

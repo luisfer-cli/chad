@@ -31,7 +31,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 450));
     expect(find.byType(BottomSheet), findsOneWidget);
-    expect(find.text('Elegir base de referencia'), findsOneWidget);
+    expect(find.text('Elegir base'), findsOneWidget);
     expect(find.byType(ChessBoard), findsOneWidget);
     expect(tester.widget<TextButton>(find.widgetWithText(TextButton, 'Posición anterior')).onPressed, isNull);
     await tester.tap(find.byTooltip('Cerrar referencia'));
@@ -50,9 +50,9 @@ void main() {
     await tester.tap(find.text('Abrir referencia'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 450));
-    expect(find.text('3 partidas en esta posición'), findsOneWidget);
+    expect(find.text('3 partidas'), findsWidgets);
     final move = find.widgetWithText(TextButton, 'e4');
-    expect(find.text('Tablas 1 (33 %)'), findsWidgets);
+    expect(find.text('½-½  33 %'), findsWidgets);
     await tester.scrollUntilVisible(move.hitTestable(), 120, scrollable: find.byType(Scrollable).first);
     await tester.pump();
     expect(move.hitTestable(), findsOneWidget);

@@ -151,15 +151,15 @@ class _OpeningExplorerScreenState extends State<OpeningExplorerScreen> {
           if (_choiceError case final error?) WorkspaceNotice(error),
           const SizedBox(height: 12),
           switch (_state) {
-            _ExplorerState.idle => const WorkspaceNotice('Elige una base para consultar esta posición.'),
-            _ExplorerState.loading => Column(children: [
-              WorkspaceNotice(_cancelling ? 'Cancelando…' : 'Consultando posiciones…',
-                action: TextButton(onPressed: _cancelling ? null : () => setState(() => _cancelling = true),
-                  child: const Text('Cancelar búsqueda'))),
-              LinearProgressIndicator(value: _progress, semanticsLabel: 'Progreso de búsqueda'),
+            _ExplorerState.idle => const SizedBox.shrink(),
+            _ExplorerState.loading => Row(children: [
+              Expanded(child: LinearProgressIndicator(value: _progress,
+                semanticsLabel: _cancelling ? 'Cancelando' : 'Buscando partidas')),
+              WorkspaceIcon('Cancelar búsqueda', Icons.close,
+                _cancelling ? null : () => setState(() => _cancelling = true)),
             ]),
             _ExplorerState.failed || _ExplorerState.cancelled => WorkspaceNotice(
-              _state == _ExplorerState.cancelled ? 'Búsqueda cancelada.' : 'No se pudo consultar el índice.',
+              _state == _ExplorerState.cancelled ? 'Búsqueda cancelada' : 'Error de búsqueda',
               action: TextButton(onPressed: _search, child: const Text('Reintentar'))),
             _ExplorerState.result => OpeningReferenceSummary(results: results!),
           },
@@ -181,7 +181,7 @@ class _ReferenceHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Padding(padding: const EdgeInsetsDirectional.fromSTEB(16, 0, 8, 8),
     child: Row(children: [
-      Expanded(child: Semantics(header: true, child: Text('Referencia de aperturas',
+      Expanded(child: Semantics(header: true, child: Text('Referencia',
         style: Theme.of(context).textTheme.titleLarge))),
       WorkspaceIcon('Cerrar referencia', Icons.close, () => Navigator.of(context).pop()),
     ]));
@@ -203,7 +203,7 @@ class _ReferencePosition extends StatelessWidget {
       const SizedBox(height: 4),
       OutlinedButton.icon(onPressed: onChoose, style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48)),
         icon: const ExcludeSemantics(child: Icon(Icons.storage_outlined)),
-        label: Text(database == null ? 'Elegir base de referencia' : 'Base: $database')),
+        label: Text(database ?? 'Elegir base')),
       Align(alignment: AlignmentDirectional.centerStart, child: TextButton.icon(onPressed: onBack,
         style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
         icon: const ExcludeSemantics(child: Icon(Icons.arrow_back)), label: const Text('Posición anterior'))),

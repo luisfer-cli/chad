@@ -183,7 +183,7 @@ class _LibraryIntro extends StatelessWidget {
       if (importActivity case final activity?) activity,
       if (searchingPosition)
         const LibraryNotice(
-          text: 'Elige una base para buscar la posición.',
+          text: 'Elige una base para buscar.',
         ),
       if (error != null) LibraryNotice(text: error!),
     ],

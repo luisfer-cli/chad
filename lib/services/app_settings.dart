@@ -12,6 +12,7 @@ class AppSettings extends ChangeNotifier {
   int skillLevel = 20;
   int variations = 1;
   bool showBestMove = true;
+  bool hideMoves = false;
   final Map<String, Object> _failed = {};
   bool get saveFailed => _failed.isNotEmpty;
   Future<void> _writes = Future.value();
@@ -41,6 +42,7 @@ class AppSettings extends ChangeNotifier {
     skillLevel = (prefs.getInt('stockfish_skill') ?? 20).clamp(0, 20);
     variations = (prefs.getInt('stockfish_variations') ?? 1).clamp(1, 5);
     showBestMove = prefs.getBool('show_best_move') ?? true;
+    hideMoves = prefs.getBool('hide_moves') ?? false;
     _notify();
   }
 
@@ -78,6 +80,12 @@ class AppSettings extends ChangeNotifier {
   void setShowBestMove(bool value) {
     showBestMove = value;
     _save('show_best_move', value);
+  }
+
+  void setHideMoves(bool value) {
+    if (hideMoves == value) return;
+    hideMoves = value;
+    _save('hide_moves', value);
   }
 
   void retryFailed() {

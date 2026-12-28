@@ -1,5 +1,3 @@
-import 'dart:ui' show lerpDouble;
-
 import 'package:dartchess/dartchess.dart' as chess;
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
@@ -63,7 +61,7 @@ class _ChessBoardState extends State<ChessBoard> with SingleTickerProviderStateM
       _motions = const [];
       return;
     }
-    if (oldWidget.position.fen == widget.position.fen) return;
+    if (identical(oldWidget.position, widget.position) || oldWidget.position.fen == widget.position.fen) return;
     _controller.stop();
     _motions = const [];
     if (_reduceMotion) return;
@@ -113,12 +111,9 @@ class _ChessBoardState extends State<ChessBoard> with SingleTickerProviderStateM
           ),
           if (widget.shapes.isNotEmpty) AnnotationOverlay(shapes: widget.shapes, flipped: widget.flipped),
           if (_motions.isNotEmpty) Positioned.fill(child: IgnorePointer(child: ExcludeSemantics(
-            child: AnimatedBuilder(animation: _controller, builder: (context, _) {
-              final progress = BoardMotion.moveCurve.transform(_controller.value);
-              return Stack(children: [for (final motion in _motions)
-                _MovingPiece(motion: motion, progress: progress, flipped: widget.flipped, cell: cell),
-              ]);
-            }),
+            child: Stack(clipBehavior: Clip.none, children: [for (final motion in _motions)
+              _MovingPiece(motion: motion, animation: _controller, flipped: widget.flipped, cell: cell),
+            ]),
           ))),
         ]);
       })),
@@ -192,9 +187,10 @@ class _PieceImage extends StatelessWidget {
 }
 
 class _MovingPiece extends StatelessWidget {
-  const _MovingPiece({required this.motion, required this.progress, required this.flipped, required this.cell});
+  const _MovingPiece({required this.motion, required this.animation, required this.flipped, required this.cell});
   final BoardPieceMotion motion;
-  final double progress, cell;
+  final Animation<double> animation;
+  final double cell;
   final bool flipped;
 
   Offset _point(chess.Square square) {
@@ -208,10 +204,14 @@ class _MovingPiece extends StatelessWidget {
     final from = _point(motion.from);
     final to = _point(motion.to);
     return Positioned(
-      key: ValueKey('piece-motion-${motion.from.name}-${motion.to.name}'),
-      left: lerpDouble(from.dx, to.dx, progress), top: lerpDouble(from.dy, to.dy, progress),
-      width: cell, height: cell,
-      child: Center(child: _PieceImage(piece: motion.piece, size: cell * .9)),
+      left: from.dx, top: from.dy, width: cell, height: cell,
+      child: AnimatedBuilder(animation: animation,
+        child: RepaintBoundary(key: ValueKey('piece-motion-${motion.from.name}-${motion.to.name}'),
+          child: Center(child: _PieceImage(piece: motion.piece, size: cell * .9))),
+        builder: (context, child) => Transform.translate(
+          offset: (to - from) * BoardMotion.moveCurve.transform(animation.value), child: child,
+        ),
+      ),
     );
   }
 }

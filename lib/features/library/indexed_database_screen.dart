@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 
+import '../../models/pgn_database.dart';
 import '../../services/database_store.dart';
 import '../../services/pgn_offset_index.dart';
 import '../../services/sqlite_game_archive.dart';
@@ -217,7 +218,7 @@ class _ArchiveGameList extends StatelessWidget {
       final game = games[index];
       return ListTile(key: ValueKey(game.index), minTileHeight: 56,
         title: Text('${game.white} – ${game.black}'),
-        subtitle: Text('${game.event} · ${game.result == '1/2-1/2' ? '½–½' : game.result}'),
+        subtitle: Text('${game.event} · ${displayGameResult(game.result)}'),
         trailing: onEdit == null ? null : _ArchiveAction(label: 'Editar ${game.white} – ${game.black}',
           icon: Icons.edit_outlined, onPressed: enabled ? () => onEdit!(game.index) : null),
         onTap: enabled ? () => onOpen(game.index) : null);
